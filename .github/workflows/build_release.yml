@@ -51,17 +51,27 @@ jobs:
 
       - name: Build Android APK (Release)
         run: |
-          flutter build apk --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation > build_apk.log 2>&1 || {
-            echo "::error title=Android APK Build Failed::Printing last 120 lines of log:"
-            tail -n 120 build_apk.log
+          set -o pipefail
+          flutter build apk --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_apk.log || {
+            ERR=$(tail -n 25 build_apk.log | tr '\r\n' ' ')
+            echo "::error title=Android APK Failure::$ERR"
+            echo "### Build APK Failure Log" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            tail -n 120 build_apk.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
             exit 1
           }
 
       - name: Build Android App Bundle (Release)
         run: |
-          flutter build appbundle --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation > build_aab.log 2>&1 || {
-            echo "::error title=Android AAB Build Failed::Printing last 120 lines of log:"
-            tail -n 120 build_aab.log
+          set -o pipefail
+          flutter build appbundle --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_aab.log || {
+            ERR=$(tail -n 25 build_aab.log | tr '\r\n' ' ')
+            echo "::error title=Android AAB Failure::$ERR"
+            echo "### Build AAB Failure Log" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            tail -n 120 build_aab.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
             exit 1
           }
 
