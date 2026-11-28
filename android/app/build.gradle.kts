@@ -6,8 +6,7 @@ plugins {
 
 android {
     namespace = "com.travelgo.app"
-    compileSdk = 36
-    ndkVersion = flutter.ndkVersion
+    compileSdk = 35
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -16,8 +15,8 @@ android {
 
     defaultConfig {
         applicationId = "com.travelgo.app"
-        minSdk = flutter.minSdkVersion
-        targetSdk = 36
+        minSdk = 21
+        targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
