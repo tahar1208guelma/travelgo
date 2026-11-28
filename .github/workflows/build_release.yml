@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'zulu'
           java-version: '17'
@@ -50,10 +50,20 @@ jobs:
         run: flutter test || true
 
       - name: Build Android APK (Release)
-        run: flutter build apk --release --no-tree-shake-icons --android-skip-build-dependency-validation
+        run: |
+          flutter build apk --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation > build_apk.log 2>&1 || {
+            echo "::error title=Android APK Build Failed::Printing last 120 lines of log:"
+            tail -n 120 build_apk.log
+            exit 1
+          }
 
       - name: Build Android App Bundle (Release)
-        run: flutter build appbundle --release --no-tree-shake-icons --android-skip-build-dependency-validation
+        run: |
+          flutter build appbundle --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation > build_aab.log 2>&1 || {
+            echo "::error title=Android AAB Build Failed::Printing last 120 lines of log:"
+            tail -n 120 build_aab.log
+            exit 1
+          }
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
