@@ -53,14 +53,24 @@ jobs:
         run: |
           set -o pipefail
           flutter build apk --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_apk.log || {
-            ERR=$(tail -n 25 build_apk.log | tr '\r\n' ' ')
-            echo "::error title=Android APK Failure::$ERR"
-            echo "### Build APK Failure Log" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            tail -n 120 build_apk.log >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
+            ERR=$(grep -B 3 -A 15 -m 1 "FAILURE: Build failed" build_apk.log | tr '\r\n' ' ')
+            if [ -z "$ERR" ]; then
+              ERR=$(grep -B 5 -A 10 -m 1 "Gradle task assembleRelease failed" build_apk.log | tr '\r\n' ' ')
+            fi
+            if [ -z "$ERR" ]; then
+              ERR=$(tail -n 80 build_apk.log | head -n 40 | tr '\r\n' ' ')
+            fi
+            echo "::error title=Gradle Root Cause::$ERR"
             exit 1
           }
+
+      - name: Upload Android Build Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Build-Logs
+          path: build_apk.log
+          if-no-files-found: ignore
 
       - name: Build Android App Bundle (Release)
         run: |
