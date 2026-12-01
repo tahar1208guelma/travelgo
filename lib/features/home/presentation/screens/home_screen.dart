@@ -36,7 +36,7 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isArabic = ref.watch(languageProvider.notifier).isArabic;
+    final currentLocale = ref.watch(languageProvider);
     final user = ref.watch(authStateProvider).value;
     final hotelState = ref.watch(hotelSearchControllerProvider);
 
@@ -56,53 +56,64 @@ class HomeScreen extends ConsumerWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: (isDark ? AppColors.secondary : AppColors.primary).withValues(alpha: 0.3),
-                                width: 2,
-                              ),
-                            ),
-                            child: CircleAvatar(
-                              radius: 22,
-                              backgroundColor: isDark ? AppColors.cardDarkElevated : AppColors.primaryContainer,
-                              backgroundImage: user?.profileImage != null ? NetworkImage(user!.profileImage!) : null,
-                              child: user?.profileImage == null
-                                  ? Icon(Icons.person_rounded, color: isDark ? AppColors.secondaryLight : AppColors.primary)
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _getGreeting(context),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: (isDark ? AppColors.secondary : AppColors.primary).withValues(alpha: 0.3),
+                                  width: 2,
                                 ),
                               ),
-                              Text(
-                                user?.name ?? 'Traveler',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.2,
-                                  color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-                                ),
+                              child: CircleAvatar(
+                                radius: 22,
+                                backgroundColor: isDark ? AppColors.cardDarkElevated : AppColors.primaryContainer,
+                                backgroundImage: user?.profileImage != null ? NetworkImage(user!.profileImage!) : null,
+                                child: user?.profileImage == null
+                                    ? Icon(Icons.person_rounded, color: isDark ? AppColors.secondaryLight : AppColors.primary)
+                                    : null,
                               ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _getGreeting(context),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+                                    ),
+                                  ),
+                                  Text(
+                                    user?.name ?? context.tr('traveler'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.2,
+                                      color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: AppSpacing.xs),
 
                       // Quick Header Action Controls (Dark Mode Toggle & Language Toggle)
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           // Theme Switcher Button
                           IconButton(
@@ -112,13 +123,27 @@ class HomeScreen extends ConsumerWidget {
                               color: isDark ? AppColors.accentGold : AppColors.primary,
                               size: 22,
                             ),
-                            tooltip: isDark ? 'Light Mode' : 'Dark Mode',
+                            tooltip: isDark ? context.tr('theme_light') : context.tr('theme_dark'),
                           ),
 
-                          // Language Switcher Pill
-                          InkWell(
-                            onTap: () => ref.read(languageProvider.notifier).toggleLanguage(),
-                            borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+                          // Language Switcher Menu Pill (English, العربية, Français)
+                          PopupMenuButton<String>(
+                            tooltip: context.tr('select_language'),
+                            onSelected: (code) => ref.read(languageProvider.notifier).setLanguage(code),
+                            itemBuilder: (context) => [
+                              PopupMenuItem(
+                                value: 'en',
+                                child: Text(context.tr('language_en')),
+                              ),
+                              PopupMenuItem(
+                                value: 'ar',
+                                child: Text(context.tr('language_ar')),
+                              ),
+                              PopupMenuItem(
+                                value: 'fr',
+                                child: Text(context.tr('language_fr')),
+                              ),
+                            ],
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                               decoration: BoxDecoration(
@@ -138,7 +163,11 @@ class HomeScreen extends ConsumerWidget {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    isArabic ? 'English' : 'العربية',
+                                    switch (currentLocale.languageCode) {
+                                      'ar' => 'العربية',
+                                      'fr' => 'Français',
+                                      _ => 'English',
+                                    },
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.bold,
@@ -200,7 +229,7 @@ class HomeScreen extends ConsumerWidget {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      'Anywhere • Any week • Add guests',
+                                      context.tr('home_where_to_sub'),
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
@@ -270,12 +299,16 @@ class HomeScreen extends ConsumerWidget {
                                   children: [
                                     Row(
                                       children: [
-                                        Text(
-                                          context.tr('ai_assistant_title'),
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.white,
+                                        Expanded(
+                                          child: Text(
+                                            context.tr('ai_assistant_title'),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.white,
+                                            ),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
@@ -307,7 +340,10 @@ class HomeScreen extends ConsumerWidget {
                                   ],
                                 ),
                               ),
-                              const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 16),
+                              Transform.scale(
+                                scaleX: Directionality.of(context) == TextDirection.rtl ? -1 : 1,
+                                child: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 16),
+                              ),
                             ],
                           ),
                         ),
@@ -355,7 +391,7 @@ class HomeScreen extends ConsumerWidget {
                                       ),
                                     ),
                                     Text(
-                                      '500+ Airlines',
+                                      context.tr('home_airlines_count'),
                                       style: TextStyle(
                                         fontSize: 11,
                                         color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
@@ -402,7 +438,7 @@ class HomeScreen extends ConsumerWidget {
                                       ),
                                     ),
                                     Text(
-                                      'Luxury Stays',
+                                      context.tr('home_luxury_stays'),
                                       style: TextStyle(
                                         fontSize: 11,
                                         color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
@@ -442,7 +478,7 @@ class HomeScreen extends ConsumerWidget {
                   padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                   child: SectionHeader(
                     title: context.tr('home_popular_destinations'),
-                    actionTitle: 'Explore All',
+                    actionTitle: context.tr('home_explore_all'),
                     onActionTap: () => onNavigateTab(1),
                   ),
                 ),
@@ -459,7 +495,7 @@ class HomeScreen extends ConsumerWidget {
                   padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                   child: SectionHeader(
                     title: context.tr('home_featured_hotels'),
-                    actionTitle: 'View All',
+                    actionTitle: context.tr('view_all'),
                     onActionTap: () => onNavigateTab(2),
                   ),
                 ),
@@ -470,7 +506,15 @@ class HomeScreen extends ConsumerWidget {
                     child: Center(child: CircularProgressIndicator()),
                   )
                 else if (hotelState.errorMessage != null)
-                  Center(child: Text('Error: ${hotelState.errorMessage}'))
+                  Padding(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: Center(
+                      child: Text(
+                        hotelState.errorMessage!,
+                        style: const TextStyle(color: AppColors.error, fontSize: 14),
+                      ),
+                    ),
+                  )
                 else ...[
                   Builder(
                     builder: (context) {
@@ -518,24 +562,33 @@ class HomeScreen extends ConsumerWidget {
                       children: [
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _buildTrustItem(
-                              icon: Icons.lock_outline_rounded,
-                              title: '256-Bit SSL',
-                              subtitle: 'Secure Payments',
-                              isDark: isDark,
+                            Expanded(
+                              child: _buildTrustItem(
+                                icon: Icons.lock_outline_rounded,
+                                title: context.tr('home_trust_ssl'),
+                                subtitle: context.tr('home_trust_ssl_sub'),
+                                isDark: isDark,
+                              ),
                             ),
-                            _buildTrustItem(
-                              icon: Icons.verified_user_outlined,
-                              title: '100% Verified',
-                              subtitle: 'Real Reviews',
-                              isDark: isDark,
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: _buildTrustItem(
+                                icon: Icons.verified_user_outlined,
+                                title: context.tr('home_trust_verified'),
+                                subtitle: context.tr('home_trust_verified_sub'),
+                                isDark: isDark,
+                              ),
                             ),
-                            _buildTrustItem(
-                              icon: Icons.support_agent_rounded,
-                              title: '24/7 Support',
-                              subtitle: 'Instant Help',
-                              isDark: isDark,
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: _buildTrustItem(
+                                icon: Icons.support_agent_rounded,
+                                title: context.tr('home_trust_support'),
+                                subtitle: context.tr('home_trust_support_sub'),
+                                isDark: isDark,
+                              ),
                             ),
                           ],
                         ),
@@ -571,6 +624,9 @@ class HomeScreen extends ConsumerWidget {
         const SizedBox(height: 6),
         Text(
           title,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -579,6 +635,9 @@ class HomeScreen extends ConsumerWidget {
         ),
         Text(
           subtitle,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 10,
             color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
