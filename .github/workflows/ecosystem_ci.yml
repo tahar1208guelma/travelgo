@@ -64,13 +64,11 @@ jobs:
 
       - name: Deploy Admin Portal to Cloudflare Pages (When Authorized & Configured)
         if: github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true'
-        uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: travelgo-admin-portal
-          directory: admin_portal/dist
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: admin_portal
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@3 pages deploy dist --project-name=travelgo-admin-portal
 
   build-public-website:
     name: Build Official Public Website (Cloudflare Pages Bundle)
@@ -106,10 +104,8 @@ jobs:
 
       - name: Deploy Public Website to Cloudflare Pages (When Authorized & Configured)
         if: github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true'
-        uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: travelgo-public-website
-          directory: public_website/dist
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: public_website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@3 pages deploy dist --project-name=travelgo-public-website
