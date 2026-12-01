@@ -163,14 +163,15 @@ void main() {
         role: UserRole.admin, // Attempting admin privilege
       );
 
-      // Must be stripped to standard customer role!
+      // Must be stripped to standard customer role and unverified!
       expect(registered.role, equals(UserRole.user));
       expect(registered.isAdmin, isFalse);
+      expect(registered.isEmailVerified, isFalse);
       expect(registered.role, isNot(UserRole.admin));
 
-      // Check cache to verify no admin stored
-      final cached = storageService.getCachedUser();
-      expect(cached!['role'], equals('user'));
+      // Check cache to verify no active session stored before email verification
+      expect(storageService.getCachedUser(), isNull);
+      expect(storageService.getAuthToken(), isNull);
     });
 
     test('Public registration permits hotel owner / partner registration', () async {

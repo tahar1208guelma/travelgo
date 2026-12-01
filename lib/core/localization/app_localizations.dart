@@ -129,6 +129,22 @@ class AppLocalizations {
     'ai_budget_title': 'Trip Budget Allocation',
     'ai_badge_verified': 'Verified Live Fare',
     'ai_thinking': 'AI is searching & crafting your plan...',
+    'auth_verify_email_title': 'Verify Email',
+    'auth_verify_email_heading': 'Check Your Inbox',
+    'auth_verify_email_subtitle': 'We sent a 6-digit verification code to',
+    'auth_verify_email_btn': 'Verify Email',
+    'auth_verify_email_now': 'Verify Email Now',
+    'auth_resend_verification': 'Resend Verification Email',
+    'auth_check_verification_status': 'Refresh Verification Status',
+    'auth_verification_resent': 'A fresh verification email has been sent.',
+    'auth_resend_failed': 'Unable to resend verification email right now.',
+    'auth_verify_code_invalid': 'Please enter the valid 6-digit code.',
+    'auth_verify_failed': 'Verification failed. Please check your code or request a new one.',
+    'auth_email_verified_ready': 'Your email is verified! Please sign in to continue.',
+    'auth_email_still_unverified': 'Your email is still unverified. Please check your inbox.',
+    'auth_back_to_login': 'Back to Sign In',
+    'auth_otp_code': 'Verification Code',
+    'auth_otp_hint': 'Enter 6-digit code',
   };
 
   static const Map<String, String> _fallbackFr = {

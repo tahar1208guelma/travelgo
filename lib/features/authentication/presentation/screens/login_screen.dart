@@ -9,6 +9,7 @@ import '../../../../shared/widgets/custom_button.dart';
 import '../../../../shared/widgets/custom_text_field.dart';
 import '../../../home/presentation/screens/main_navigation_screen.dart';
 import '../controllers/auth_controller.dart';
+import 'email_verification_screen.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
@@ -21,10 +22,12 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: 'traveler@travelgo.com');
-  final _passwordController = TextEditingController(text: 'password123');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
+  String? _errorMessage;
+  bool _needsVerification = false;
 
   @override
   void dispose() {
@@ -35,43 +38,74 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   void _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _needsVerification = false;
+    });
 
-    final success = await ref.read(authStateProvider.notifier).login(
+    final ok = await ref.read(authStateProvider.notifier).login(
       _emailController.text.trim(),
       _passwordController.text,
     );
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
+    if (ok) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
       );
+    } else {
+      final ctrl = ref.read(authStateProvider.notifier);
+      setState(() {
+        _errorMessage = ctrl.lastErrorMessage ?? 'Sign in failed. Please check your credentials.';
+        _needsVerification = ctrl.lastErrorCode == 'EMAIL_NOT_VERIFIED';
+      });
     }
   }
 
   void _handleGoogleLogin() async {
-    setState(() => _isLoading = true);
-    final success = await ref.read(authStateProvider.notifier).loginWithGoogle();
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _needsVerification = false;
+    });
+    final ok = await ref.read(authStateProvider.notifier).loginWithGoogle();
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
+    if (ok) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
       );
+    } else {
+      final ctrl = ref.read(authStateProvider.notifier);
+      setState(() {
+        _errorMessage = ctrl.lastErrorMessage ?? 'Google Sign-In failed.';
+      });
     }
   }
 
   void _handleAppleLogin() async {
-    setState(() => _isLoading = true);
-    final success = await ref.read(authStateProvider.notifier).loginWithApple();
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _needsVerification = false;
+    });
+    final ok = await ref.read(authStateProvider.notifier).loginWithApple();
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
+    if (ok) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
       );
+    } else {
+      final ctrl = ref.read(authStateProvider.notifier);
+      setState(() {
+        _errorMessage = ctrl.lastErrorMessage ?? 'Apple Sign-In failed.';
+      });
     }
   }
 
@@ -310,6 +344,49 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xl),
+
+                if (_errorMessage != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: AppColors.errorLight,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                      border: Border.all(color: AppColors.error.withOpacity(0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 20),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                _errorMessage!,
+                                style: const TextStyle(color: AppColors.error, fontSize: 13, fontWeight: FontWeight.w500),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_needsVerification) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          TextButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => EmailVerificationScreen(email: _emailController.text.trim()),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.mark_email_read_outlined, size: 16),
+                            label: Text(context.tr('auth_verify_email_now')),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
 
                 // Email field
                 CustomTextField(

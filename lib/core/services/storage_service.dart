@@ -23,6 +23,14 @@ class StorageService {
     return StorageService(prefs);
   }
 
+  // Generic key-value helpers
+  String? getString(String key) => _prefs.getString(key);
+  Future<bool> setString(String key, String value) => _prefs.setString(key, value);
+  List<String>? getStringList(String key) => _prefs.getStringList(key);
+  Future<bool> setStringList(String key, List<String> value) => _prefs.setStringList(key, value);
+  Future<bool> remove(String key) => _prefs.remove(key);
+  bool containsKey(String key) => _prefs.containsKey(key);
+
   // Onboarding
   bool hasSeenOnboarding() => _prefs.getBool(_onboardingSeenKey) ?? false;
   Future<bool> setOnboardingSeen() => _prefs.setBool(_onboardingSeenKey, true);

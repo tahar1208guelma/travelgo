@@ -1,0 +1,70 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:travelgo/core/localization/app_localizations.dart';
+import 'package:travelgo/core/services/storage_service.dart';
+import 'package:travelgo/features/authentication/data/repositories/auth_repository_impl.dart';
+import 'package:travelgo/features/authentication/presentation/controllers/auth_controller.dart';
+import 'package:travelgo/features/authentication/presentation/screens/email_verification_screen.dart';
+import 'package:travelgo/features/authentication/presentation/screens/login_screen.dart';
+import 'package:travelgo/features/authentication/presentation/screens/register_screen.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  Widget wrapWithApp(Widget child, StorageService storage) {
+    return ProviderScope(
+      overrides: [
+        storageServiceProvider.overrideWithValue(storage),
+        authRepositoryProvider.overrideWithValue(AuthRepositoryImpl(storage)),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: const [AppLocalizations.delegate],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: child,
+      ),
+    );
+  }
+
+  testWidgets('LoginScreen renders empty credential inputs and Google/Apple options', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await StorageService.init();
+
+    await tester.pumpWidget(wrapWithApp(const LoginScreen(), storage));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.text('Continue with Apple'), findsOneWidget);
+    // Ensure no hardcoded password is prefilled
+    expect(find.text('password123'), findsNothing);
+  });
+
+  testWidgets('RegisterScreen does not expose Admin role choice and validates inputs', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await StorageService.init();
+
+    await tester.pumpWidget(wrapWithApp(const RegisterScreen(), storage));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Traveler (Customer)'), findsOneWidget);
+    expect(find.text('Hotel Owner / Partner'), findsOneWidget);
+    expect(find.text('Admin'), findsNothing);
+    expect(find.text('Super Admin'), findsNothing);
+  });
+
+  testWidgets('EmailVerificationScreen shows instructions, verify and resend controls', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await StorageService.init();
+
+    await tester.pumpWidget(
+      wrapWithApp(const EmailVerificationScreen(email: 'verify.me@example.com'), storage),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('verify.me@example.com'), findsOneWidget);
+    expect(find.text('Verify Email'), findsNWidgets(2)); // AppBar + Primary button
+    expect(find.text('Resend Verification Email'), findsOneWidget);
+    expect(find.text('Refresh Verification Status'), findsOneWidget);
+  });
+}

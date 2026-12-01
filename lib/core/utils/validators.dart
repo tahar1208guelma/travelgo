@@ -22,7 +22,7 @@ class AppValidators {
     if (value == null || value.trim().isEmpty) {
       return requiredMsg ?? 'Email is required';
     }
-    final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+    final emailRegex = RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,6}$');
     if (!emailRegex.hasMatch(value.trim())) {
       return invalidMsg ?? 'Enter a valid email address';
     }
@@ -33,8 +33,11 @@ class AppValidators {
     if (value == null || value.isEmpty) {
       return requiredMsg ?? 'Password is required';
     }
-    if (value.length < 6) {
-      return minLengthMsg ?? 'Password must be at least 6 characters';
+    if (value.length < 8) {
+      return minLengthMsg ?? 'Password must be at least 8 characters and include letters and numbers';
+    }
+    if (!RegExp(r'[A-Za-z]').hasMatch(value) || !RegExp(r'[0-9]').hasMatch(value)) {
+      return minLengthMsg ?? 'Password must contain at least one letter and one number';
     }
     return null;
   }
@@ -60,6 +63,6 @@ class AppValidators {
 
   static bool validatePassengerCount(int adults, int children, int infants) {
     final total = adults + children + infants;
-    return total > 0 && adults >= 1; // At least 1 adult required for infant/child travel
+    return total > 0 && adults >= 1;
   }
 }

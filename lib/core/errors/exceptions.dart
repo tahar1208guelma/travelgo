@@ -1,7 +1,8 @@
 class ServerException implements Exception {
   final String message;
   final int? statusCode;
-  ServerException({required this.message, this.statusCode});
+  final String? code;
+  ServerException({required this.message, this.statusCode, this.code});
 
   @override
   String toString() => 'ServerException: $message (code: $statusCode)';
@@ -41,8 +42,11 @@ class ValidationException implements Exception {
 
 class AuthException implements Exception {
   final String message;
-  AuthException({required this.message});
+  final String? code;
+  final String? email;
+  final int? statusCode;
+  AuthException({required this.message, this.code, this.email, this.statusCode});
 
   @override
-  String toString() => 'AuthException: $message';
+  String toString() => 'AuthException($code): $message';
 }

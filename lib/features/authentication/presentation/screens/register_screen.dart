@@ -9,6 +9,7 @@ import '../../../../shared/widgets/custom_text_field.dart';
 import '../../../home/presentation/screens/main_navigation_screen.dart';
 import '../../domain/entities/user_entity.dart';
 import '../controllers/auth_controller.dart';
+import 'email_verification_screen.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -26,6 +27,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   UserRole _selectedRole = UserRole.user;
   bool _obscurePassword = true;
   bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -38,51 +40,77 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
   void _handleRegister() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
-    // Enforce role safety: public registration only allows user or partner (never admin)
-    final safeRole = (_selectedRole == UserRole.admin) ? UserRole.user : _selectedRole;
+    // Enforce role safety: public registration only allows user or partner (never admin/superAdmin)
+    final safeRole = (_selectedRole == UserRole.partner) ? UserRole.partner : UserRole.user;
+    final cleanEmail = _emailController.text.trim();
 
     final success = await ref.read(authStateProvider.notifier).register(
       _nameController.text.trim(),
-      _emailController.text.trim(),
+      cleanEmail,
       _passwordController.text,
       role: safeRole,
     );
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
-        (route) => false,
+    if (success) {
+      // Navigate strictly to Email Verification — never auto-login unverified accounts!
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => EmailVerificationScreen(email: cleanEmail)),
       );
+    } else {
+      setState(() {
+        _errorMessage =
+            ref.read(authStateProvider.notifier).lastErrorMessage ?? 'Registration failed. Please try again.';
+      });
     }
   }
 
   void _handleGoogleRegister() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     final success = await ref.read(authStateProvider.notifier).loginWithGoogle();
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
+    if (success) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
         (route) => false,
       );
+    } else {
+      setState(() {
+        _errorMessage = ref.read(authStateProvider.notifier).lastErrorMessage ?? 'Google Sign-Up failed.';
+      });
     }
   }
 
   void _handleAppleRegister() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     final success = await ref.read(authStateProvider.notifier).loginWithApple();
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
+    if (success) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
         (route) => false,
       );
+    } else {
+      setState(() {
+        _errorMessage = ref.read(authStateProvider.notifier).lastErrorMessage ?? 'Apple Sign-Up failed.';
+      });
     }
   }
 
@@ -123,6 +151,27 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
+
+                if (_errorMessage != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: AppColors.errorLight,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                      border: Border.all(color: AppColors.error.withOpacity(0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 20),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(_errorMessage!, style: const TextStyle(color: AppColors.error, fontSize: 13)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
                 // Account Type Selector (Customer vs Hotel Partner)
                 Text(

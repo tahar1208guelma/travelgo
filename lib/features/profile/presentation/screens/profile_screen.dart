@@ -117,9 +117,9 @@ class ProfileScreen extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            if (user?.role == UserRole.admin)
-                              const BadgeChip(
-                                label: 'ADMIN',
+                            if (user?.isAdmin ?? false)
+                              BadgeChip(
+                                label: (user?.isSuperAdmin ?? false) ? 'SUPER ADMIN' : 'ADMIN',
                                 backgroundColor: AppColors.primary,
                                 textColor: Colors.white,
                                 fontSize: 10,

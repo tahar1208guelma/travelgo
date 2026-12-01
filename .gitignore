@@ -52,3 +52,9 @@ macos/Flutter/ephemeral/
 .temp_appdata/
 flutter_ver.txt
 
+# Node / Web portals
+**/node_modules/
+**/dist/
+backend/data/*.json
+
+
