@@ -16,10 +16,12 @@ import { auditLogger } from '../middleware/audit_logger.js';
 import { AuthError, AuthService } from './auth_service.js';
 import { CommissionCalculator } from './commission_calculator.js';
 import { hashPassword } from './data_store.js';
+import { EmailService } from './email_service.js';
 
 export class AdminDataService {
-  constructor(store) {
+  constructor(store, options = {}) {
     this.store = store;
+    this.emailService = options.emailService || new EmailService();
   }
 
   getOverview() {
@@ -155,7 +157,7 @@ export class AdminDataService {
     };
   }
 
-  updateUserStatus(actor, targetUserId, newStatus, reason = '') {
+  async updateUserStatus(actor, targetUserId, newStatus, reason = '') {
     if (!Object.values(AccountStatus).includes(newStatus)) {
       throw new AuthError(400, 'INVALID_STATUS', `Invalid account status: ${newStatus}`);
     }
@@ -178,7 +180,7 @@ export class AdminDataService {
       target.isEmailVerified = true;
     }
     target.updatedAt = new Date().toISOString();
-    this.store.save();
+    await this.store.syncUser(target);
 
     auditLogger.log({
       action: 'ADMIN_USER_STATUS_CHANGED',
@@ -194,7 +196,7 @@ export class AdminDataService {
     };
   }
 
-  updateUserRole(actor, targetUserId, newRole) {
+  async updateUserRole(actor, targetUserId, newRole) {
     if (!Object.values(UserRole).includes(newRole)) {
       throw new AuthError(400, 'INVALID_ROLE', `Unsupported role: ${newRole}`);
     }
@@ -222,7 +224,7 @@ export class AdminDataService {
     const previousRole = target.role;
     target.role = newRole;
     target.updatedAt = new Date().toISOString();
-    this.store.save();
+    await this.store.syncUser(target);
 
     auditLogger.log({
       action: 'ADMIN_USER_ROLE_CHANGED',
@@ -238,7 +240,281 @@ export class AdminDataService {
     };
   }
 
-  createAdminAccount(actor, { name, email, password, role = UserRole.ADMIN, customPermissions = [] }) {
+  async createUser(
+    actor,
+    {
+      name,
+      email,
+      password,
+      role = UserRole.USER,
+      markVerified = true,
+      phoneNumber = null,
+      businessName = null
+    }
+  ) {
+    if (!name || typeof name !== 'string' || name.trim().length < 2) {
+      throw new AuthError(400, 'INVALID_NAME', 'Full name must be at least 2 characters.');
+    }
+    const cleanEmail = AuthService.validateEmail(email);
+    AuthService.validatePasswordStrength(password);
+
+    if (this.store.findUserByEmail(cleanEmail)) {
+      throw new AuthError(409, 'EMAIL_ALREADY_EXISTS', 'An account with this email already exists.');
+    }
+
+    const normalizedRole = String(role || UserRole.USER).toLowerCase();
+    if (![UserRole.USER, UserRole.PARTNER].includes(normalizedRole)) {
+      throw new AuthError(
+        403,
+        'ADMIN_ENDPOINT_REQUIRED',
+        'Use /api/v1/admin/admins as Super Admin to create administrator accounts.'
+      );
+    }
+
+    const now = new Date();
+    const id = `usr_${crypto.randomUUID().slice(0, 8)}`;
+    const verified = Boolean(markVerified);
+    const code = verified ? null : String(crypto.randomInt(100000, 999999));
+    const token = verified ? null : `ver_${crypto.randomBytes(24).toString('hex')}`;
+    const expiresAt = verified ? null : new Date(now.getTime() + 15 * 60 * 1000).toISOString();
+
+    const record = {
+      id,
+      name: name.trim(),
+      email: cleanEmail,
+      passwordHash: hashPassword(password),
+      role: normalizedRole,
+      accountStatus: verified ? AccountStatus.ACTIVE : AccountStatus.UNVERIFIED,
+      isEmailVerified: verified,
+      authProvider: 'email',
+      linkedProviders: ['email'],
+      preferredLanguage: 'en',
+      preferredCurrency: 'USD',
+      phoneNumber: phoneNumber ? String(phoneNumber).trim() : null,
+      businessName: normalizedRole === UserRole.PARTNER ? (businessName || `${name.trim()} Hospitality`) : null,
+      partnerVerificationStatus: normalizedRole === UserRole.PARTNER ? (verified ? 'approved' : 'pending_review') : undefined,
+      isGuest: false,
+      customPermissions: [],
+      verificationCode: code,
+      verificationToken: token,
+      verificationExpiresAt: expiresAt,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      lastLoginAt: null
+    };
+
+    this.store.users.set(id, record);
+    await this.store.syncUser(record);
+
+    let emailDelivery = { sent: false, provider: this.emailService.activeProvider };
+    if (!verified && code && token) {
+      emailDelivery = await this.emailService.sendVerificationEmail({
+        to: cleanEmail,
+        name: record.name,
+        code,
+        verificationToken: token
+      });
+    }
+
+    auditLogger.log({
+      action: 'ADMIN_USER_CREATED',
+      userId: actor.id,
+      entityType: 'user',
+      entityId: id,
+      details: { email: cleanEmail, role: normalizedRole, verified, actorEmail: actor.email }
+    });
+
+    return {
+      success: true,
+      emailDelivery,
+      user: this.store.sanitizeUser(record)
+    };
+  }
+
+  async updateUser(actor, targetUserId, updates = {}) {
+    const target = this.store.users.get(targetUserId);
+    if (!target) {
+      throw new AuthError(404, 'USER_NOT_FOUND', `User ${targetUserId} not found.`);
+    }
+    if (target.role === UserRole.SUPER_ADMIN && actor.role !== UserRole.SUPER_ADMIN) {
+      throw new AuthError(403, 'INSUFFICIENT_PRIVILEGES', 'Only a Super Admin can modify a Super Admin account.');
+    }
+
+    if (updates.name !== undefined) {
+      if (typeof updates.name !== 'string' || updates.name.trim().length < 2) {
+        throw new AuthError(400, 'INVALID_NAME', 'Full name must be at least 2 characters.');
+      }
+      target.name = updates.name.trim();
+    }
+    if (updates.phoneNumber !== undefined) {
+      target.phoneNumber = updates.phoneNumber ? String(updates.phoneNumber).trim() : null;
+    }
+    if (updates.preferredLanguage !== undefined && ['en', 'ar', 'fr'].includes(String(updates.preferredLanguage).toLowerCase())) {
+      target.preferredLanguage = String(updates.preferredLanguage).toLowerCase();
+    }
+    if (updates.preferredCurrency !== undefined && typeof updates.preferredCurrency === 'string' && updates.preferredCurrency.trim().length === 3) {
+      target.preferredCurrency = updates.preferredCurrency.trim().toUpperCase();
+    }
+    if (updates.businessName !== undefined) {
+      target.businessName = updates.businessName ? String(updates.businessName).trim() : null;
+    }
+    target.updatedAt = new Date().toISOString();
+    await this.store.syncUser(target);
+
+    auditLogger.log({
+      action: 'ADMIN_USER_UPDATED',
+      userId: actor.id,
+      entityType: 'user',
+      entityId: targetUserId,
+      details: { actorEmail: actor.email, targetEmail: target.email }
+    });
+
+    return { success: true, user: this.store.sanitizeUser(target) };
+  }
+
+  async verifyUserEmail(actor, targetUserId) {
+    const target = this.store.users.get(targetUserId);
+    if (!target) {
+      throw new AuthError(404, 'USER_NOT_FOUND', `User ${targetUserId} not found.`);
+    }
+    target.isEmailVerified = true;
+    if (target.accountStatus === AccountStatus.UNVERIFIED) {
+      target.accountStatus = AccountStatus.ACTIVE;
+    }
+    target.verificationCode = null;
+    target.verificationToken = null;
+    target.verificationExpiresAt = null;
+    target.updatedAt = new Date().toISOString();
+    await this.store.syncUser(target);
+
+    auditLogger.log({
+      action: 'ADMIN_VERIFIED_USER_EMAIL',
+      userId: actor.id,
+      entityType: 'user',
+      entityId: targetUserId,
+      details: { actorEmail: actor.email, targetEmail: target.email }
+    });
+
+    return { success: true, user: this.store.sanitizeUser(target) };
+  }
+
+  async resendUserVerification(actor, targetUserId) {
+    const target = this.store.users.get(targetUserId);
+    if (!target) {
+      throw new AuthError(404, 'USER_NOT_FOUND', `User ${targetUserId} not found.`);
+    }
+    if (target.isEmailVerified && target.accountStatus === AccountStatus.ACTIVE) {
+      throw new AuthError(400, 'ALREADY_VERIFIED', 'User email is already verified.');
+    }
+    const code = String(crypto.randomInt(100000, 999999));
+    const token = `ver_${crypto.randomBytes(24).toString('hex')}`;
+    target.verificationCode = code;
+    target.verificationToken = token;
+    target.verificationExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    target.updatedAt = new Date().toISOString();
+    await this.store.syncUser(target);
+
+    const emailDelivery = await this.emailService.sendVerificationEmail({
+      to: target.email,
+      name: target.name,
+      code,
+      verificationToken: token
+    });
+
+    auditLogger.log({
+      action: 'ADMIN_RESENT_VERIFICATION',
+      userId: actor.id,
+      entityType: 'user',
+      entityId: targetUserId,
+      details: { targetEmail: target.email, sent: emailDelivery.sent }
+    });
+
+    return {
+      success: true,
+      emailDelivery,
+      message: `Verification email processed for ${target.email}.`
+    };
+  }
+
+  async triggerUserPasswordReset(actor, targetUserId) {
+    const target = this.store.users.get(targetUserId);
+    if (!target) {
+      throw new AuthError(404, 'USER_NOT_FOUND', `User ${targetUserId} not found.`);
+    }
+    if (target.role === UserRole.SUPER_ADMIN && actor.role !== UserRole.SUPER_ADMIN) {
+      throw new AuthError(403, 'INSUFFICIENT_PRIVILEGES', 'Only a Super Admin can reset a Super Admin password.');
+    }
+    const code = String(crypto.randomInt(100000, 999999));
+    target.passwordResetCode = code;
+    target.passwordResetExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    target.updatedAt = new Date().toISOString();
+    await this.store.syncUser(target);
+
+    const emailDelivery = await this.emailService.sendPasswordResetEmail({
+      to: target.email,
+      name: target.name,
+      code
+    });
+
+    auditLogger.log({
+      action: 'ADMIN_TRIGGERED_PASSWORD_RESET',
+      userId: actor.id,
+      entityType: 'user',
+      entityId: targetUserId,
+      details: { targetEmail: target.email, sent: emailDelivery.sent }
+    });
+
+    const resp = {
+      success: true,
+      emailDelivery,
+      message: `Password reset code generated for ${target.email}.`
+    };
+    if (process.env.NODE_ENV === 'test' || process.env.EXPOSE_DEV_VERIFICATION_CODE === 'true') {
+      resp.devResetCode = code;
+    }
+    return resp;
+  }
+
+  async deleteUser(actor, targetUserId, { permanent = false } = {}) {
+    if (actor.id === targetUserId) {
+      throw new AuthError(400, 'SELF_DELETE_BLOCKED', 'Administrators cannot delete or deactivate their own account.');
+    }
+    const target = this.store.users.get(targetUserId);
+    if (!target) {
+      throw new AuthError(404, 'USER_NOT_FOUND', `User ${targetUserId} not found.`);
+    }
+    if (target.role === UserRole.SUPER_ADMIN && actor.role !== UserRole.SUPER_ADMIN) {
+      throw new AuthError(403, 'INSUFFICIENT_PRIVILEGES', 'Only a Super Admin can remove a Super Admin account.');
+    }
+
+    if (permanent) {
+      await this.store.deleteUserRecord(targetUserId);
+      auditLogger.log({
+        action: 'ADMIN_USER_DELETED',
+        userId: actor.id,
+        entityType: 'user',
+        entityId: targetUserId,
+        details: { targetEmail: target.email, actorEmail: actor.email }
+      });
+      return { success: true, deleted: true, userId: targetUserId };
+    }
+
+    target.accountStatus = AccountStatus.DEACTIVATED;
+    target.updatedAt = new Date().toISOString();
+    await this.store.syncUser(target);
+
+    auditLogger.log({
+      action: 'ADMIN_USER_DEACTIVATED',
+      userId: actor.id,
+      entityType: 'user',
+      entityId: targetUserId,
+      details: { targetEmail: target.email, actorEmail: actor.email }
+    });
+
+    return { success: true, deleted: false, user: this.store.sanitizeUser(target) };
+  }
+
+  async createAdminAccount(actor, { name, email, password, role = UserRole.ADMIN, customPermissions = [] }) {
     if (actor.role !== UserRole.SUPER_ADMIN) {
       throw new AuthError(403, 'SUPER_ADMIN_REQUIRED', 'Only a Super Admin can create administrator accounts.');
     }
@@ -277,7 +553,7 @@ export class AdminDataService {
     };
 
     this.store.users.set(id, record);
-    this.store.save();
+    await this.store.syncUser(record);
 
     auditLogger.log({
       action: 'SUPER_ADMIN_CREATED_ADMIN',
@@ -330,7 +606,7 @@ export class AdminDataService {
     return { success: true, count: owners.length, hotelOwners: owners };
   }
 
-  verifyHotelOwner(actor, ownerId, status) {
+  async verifyHotelOwner(actor, ownerId, status) {
     if (!['approved', 'rejected', 'pending_review', 'suspended'].includes(status)) {
       throw new AuthError(400, 'INVALID_PARTNER_STATUS', 'Invalid verification status.');
     }
@@ -346,7 +622,7 @@ export class AdminDataService {
       owner.isEmailVerified = true;
     }
     owner.updatedAt = new Date().toISOString();
-    this.store.save();
+    await this.store.syncUser(owner);
 
     auditLogger.log({
       action: 'HOTEL_OWNER_VERIFICATION_UPDATED',

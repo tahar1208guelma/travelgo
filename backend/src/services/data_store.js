@@ -28,6 +28,7 @@ export function verifyPassword(password, storedHash) {
 export class TravelGoDataStore {
   constructor(options = {}) {
     this.persistPath = options.persistPath || null;
+    this.postgresAdapter = options.postgresAdapter || null;
     this.users = new Map();
     this.bookings = new Map();
     this.hotels = new Map();
@@ -571,6 +572,21 @@ export class TravelGoDataStore {
       platformConfig: this.platformConfig
     };
     fs.writeFileSync(this.persistPath, JSON.stringify(payload, null, 2), 'utf8');
+  }
+
+  async syncUser(user) {
+    this.save();
+    if (this.postgresAdapter?.isEnabled && user) {
+      await this.postgresAdapter.upsertUser(user);
+    }
+  }
+
+  async deleteUserRecord(userId) {
+    this.users.delete(userId);
+    this.save();
+    if (this.postgresAdapter?.isEnabled && userId) {
+      await this.postgresAdapter.deleteUser(userId);
+    }
   }
 
   findUserByEmail(email) {

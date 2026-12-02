@@ -36,6 +36,7 @@ class AuthRepositoryImpl implements AuthRepository {
   }) : _httpTransport = httpTransport;
 
   bool get _hasBackend => backendBaseUrl.trim().isNotEmpty || _httpTransport != null;
+  bool get isBackendConfigured => _hasBackend;
 
   String get _effectiveBaseUrl =>
       backendBaseUrl.trim().isNotEmpty ? backendBaseUrl.trim() : 'http://127.0.0.1:4000/api/v1';
@@ -120,6 +121,28 @@ class AuthRepositoryImpl implements AuthRepository {
     }
 
     final token = _storageService.getAuthToken();
+    if (_hasBackend && !user.isGuest && token != null && token.isNotEmpty) {
+      final res = await _callBackend(
+        'GET',
+        '/auth/me',
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      if (res != null) {
+        if (res.statusCode == 200) {
+          final data = _parseBody(res.body);
+          final userMap = Map<String, dynamic>.from(data['user'] as Map);
+          userMap['authToken'] = token;
+          final synced = UserModel.fromJson(userMap);
+          await _storageService.setCachedUser(synced.toJson());
+          return synced;
+        }
+        if (res.statusCode == 401 || res.statusCode == 403) {
+          await _storageService.clearAuthSession();
+          return null;
+        }
+      }
+    }
+
     if (token != null && user.authToken == null) {
       return user.copyWith(authToken: token);
     }
@@ -282,11 +305,16 @@ class AuthRepositoryImpl implements AuthRepository {
     return UserModel.fromJson(record);
   }
 
-  /// Helper for unit/integration tests in sandbox mode to read the generated verification code
-  /// without exposing it in production UI.
+  /// Helper for unit/integration tests and offline sandbox mode when no backend server is configured.
   String? getSandboxVerificationCodeForTest(String email) {
     final registry = _loadSandboxRegistry();
     return registry[email.trim().toLowerCase()]?['verificationCode'] as String?;
+  }
+
+  /// Returns local verification code ONLY when running in offline sandbox mode (no backend configured).
+  String? getOfflineSandboxCodeIfApplicable(String email) {
+    if (_hasBackend) return null;
+    return getSandboxVerificationCodeForTest(email);
   }
 
   /// Helper for unit/integration tests to simulate expired verification links/codes.
@@ -483,8 +511,9 @@ class AuthRepositoryImpl implements AuthRepository {
     if (_hasBackend) {
       if (token == null || token.trim().isEmpty) {
         throw AuthException(
-          message: '${provider.name.toUpperCase()} Sign-In was cancelled or did not return an identity token.',
-          code: 'OAUTH_CANCELLED',
+          message:
+              '${provider.name.toUpperCase()} Sign-In requires native OAuth client configuration or a verified identity token.',
+          code: 'OAUTH_REQUIRES_NATIVE_SDK',
           statusCode: 400,
         );
       }
@@ -745,6 +774,35 @@ class AuthRepositoryImpl implements AuthRepository {
       throw ServerException(message: 'User session not found');
     }
 
+    final token = _storageService.getAuthToken() ?? current.authToken;
+    if (_hasBackend && !current.isGuest && token != null && token.isNotEmpty) {
+      final payload = <String, dynamic>{};
+      if (name != null) payload['name'] = name;
+      if (profileImage != null) payload['profileImage'] = profileImage;
+      if (preferredLanguage != null) payload['preferredLanguage'] = preferredLanguage;
+      if (preferredCurrency != null) payload['preferredCurrency'] = preferredCurrency;
+      if (phoneNumber != null) payload['phoneNumber'] = phoneNumber;
+
+      final res = await _callBackend(
+        'PATCH',
+        '/auth/profile',
+        body: payload,
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      if (res != null) {
+        if (res.statusCode == 200) {
+          final data = _parseBody(res.body);
+          final userMap = Map<String, dynamic>.from(data['user'] as Map);
+          userMap['authToken'] = token;
+          final synced = UserModel.fromJson(userMap);
+          await _storageService.setCachedUser(synced.toJson());
+          return synced;
+        }
+        _throwFromBackendResponse(res);
+      }
+      throw NetworkException(message: 'Unable to sync profile update with server.');
+    }
+
     final updated = current.copyWith(
       name: name,
       profileImage: profileImage,
@@ -754,7 +812,24 @@ class AuthRepositoryImpl implements AuthRepository {
       updatedAt: DateTime.now(),
     );
 
-    await _storageService.setCachedUser(UserModel.fromEntity(updated).toJson());
+    final updatedJson = UserModel.fromEntity(updated).toJson();
+    await _storageService.setCachedUser(updatedJson);
+
+    // Also persist updates in offline sandbox registry so re-login retains profile changes
+    if (!current.isGuest) {
+      final registry = _loadSandboxRegistry();
+      final existing = registry[current.email.trim().toLowerCase()];
+      if (existing != null) {
+        if (name != null) existing['name'] = name;
+        if (profileImage != null) existing['profileImage'] = profileImage;
+        if (preferredLanguage != null) existing['preferredLanguage'] = preferredLanguage;
+        if (preferredCurrency != null) existing['preferredCurrency'] = preferredCurrency;
+        if (phoneNumber != null) existing['phoneNumber'] = phoneNumber;
+        existing['updatedAt'] = DateTime.now().toIso8601String();
+        await _saveSandboxRegistry(registry);
+      }
+    }
+
     return updated;
   }
 

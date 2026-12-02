@@ -16,6 +16,27 @@ import {
 import { auditLogger } from '../middleware/audit_logger.js';
 import { ApiSchemas } from '../schemas/api_schemas.js';
 
+import { AuthError } from '../services/auth_service.js';
+
+function runAsync(res, sendJson, fn) {
+  Promise.resolve()
+    .then(fn)
+    .catch(err => {
+      if (err instanceof AuthError) {
+        sendJson(res, err.statusCode, {
+          error: err.code,
+          message: err.message,
+          ...err.extra
+        });
+        return;
+      }
+      sendJson(res, 500, {
+        error: 'Internal Server Error',
+        message: err.message
+      });
+    });
+}
+
 export function handleAdminRoutes({ req, res, pathname, query, store, adminService, sendJson }) {
   // 1. Admin Session Profile
   if (pathname === '/api/v1/admin/me' && req.method === 'GET') {
@@ -47,6 +68,15 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
     return true;
   }
 
+  if (pathname === '/api/v1/admin/users' && req.method === 'POST') {
+    requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 201, await adminService.createUser(req.user, req.body));
+      });
+    });
+    return true;
+  }
+
   const userDetailMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)$/);
   if (userDetailMatch && req.method === 'GET') {
     requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
@@ -55,11 +85,32 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
     return true;
   }
 
+  if (userDetailMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
+    requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.updateUser(req.user, userDetailMatch[1], req.body));
+      });
+    });
+    return true;
+  }
+
+  if (userDetailMatch && req.method === 'DELETE') {
+    requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
+      runAsync(res, sendJson, async () => {
+        const permanent = query.permanent === 'true' || req.body?.permanent === true;
+        sendJson(res, 200, await adminService.deleteUser(req.user, userDetailMatch[1], { permanent }));
+      });
+    });
+    return true;
+  }
+
   const userStatusMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)\/status$/);
   if (userStatusMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
     requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
-      const { status, reason } = req.body;
-      sendJson(res, 200, adminService.updateUserStatus(req.user, userStatusMatch[1], status, reason));
+      runAsync(res, sendJson, async () => {
+        const { status, reason } = req.body;
+        sendJson(res, 200, await adminService.updateUserStatus(req.user, userStatusMatch[1], status, reason));
+      });
     });
     return true;
   }
@@ -67,8 +118,40 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
   const userRoleMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)\/role$/);
   if (userRoleMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
     requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
-      const { role } = req.body;
-      sendJson(res, 200, adminService.updateUserRole(req.user, userRoleMatch[1], role));
+      runAsync(res, sendJson, async () => {
+        const { role } = req.body;
+        sendJson(res, 200, await adminService.updateUserRole(req.user, userRoleMatch[1], role));
+      });
+    });
+    return true;
+  }
+
+  const userVerifyEmailMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)\/verify-email$/);
+  if (userVerifyEmailMatch && req.method === 'POST') {
+    requirePermission(AdminPermissions.VERIFY_ACCOUNTS)(req, res, () => {
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.verifyUserEmail(req.user, userVerifyEmailMatch[1]));
+      });
+    });
+    return true;
+  }
+
+  const userResendVerificationMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)\/resend-verification$/);
+  if (userResendVerificationMatch && req.method === 'POST') {
+    requirePermission(AdminPermissions.VERIFY_ACCOUNTS)(req, res, () => {
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.resendUserVerification(req.user, userResendVerificationMatch[1]));
+      });
+    });
+    return true;
+  }
+
+  const userResetPasswordMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)\/reset-password$/);
+  if (userResetPasswordMatch && req.method === 'POST') {
+    requirePermission(AdminPermissions.MANAGE_USERS)(req, res, () => {
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.triggerUserPasswordReset(req.user, userResetPasswordMatch[1]));
+      });
     });
     return true;
   }
@@ -99,7 +182,9 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
   const ownerVerifyMatch = pathname.match(/^\/api\/v1\/admin\/hotel-owners\/([^/]+)\/verify$/);
   if (ownerVerifyMatch && (req.method === 'PATCH' || req.method === 'POST')) {
     requirePermission(AdminPermissions.MANAGE_HOTELS)(req, res, () => {
-      sendJson(res, 200, adminService.verifyHotelOwner(req.user, ownerVerifyMatch[1], req.body.status));
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.verifyHotelOwner(req.user, ownerVerifyMatch[1], req.body.status));
+      });
     });
     return true;
   }
@@ -253,7 +338,9 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
 
   if (pathname === '/api/v1/admin/admins' && req.method === 'POST') {
     requireSuperAdmin(req, res, () => {
-      sendJson(res, 201, adminService.createAdminAccount(req.user, req.body));
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 201, await adminService.createAdminAccount(req.user, req.body));
+      });
     });
     return true;
   }

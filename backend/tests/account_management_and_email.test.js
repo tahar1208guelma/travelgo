@@ -1,0 +1,246 @@
+/**
+ * @file account_management_and_email.test.js
+ * @description Integration tests for Email Delivery (Resend/SMTP), Verification Links,
+ *   User Profile Sync, Admin Account CRUD, and PostgreSQL Persistence Adapter.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/app.js';
+import { TravelGoDataStore, hashPassword } from '../src/services/data_store.js';
+import { EmailService } from '../src/services/email_service.js';
+import { PostgresStoreAdapter } from '../src/services/postgres_store.js';
+import { AccountStatus, UserRole } from '../src/middleware/auth.js';
+
+test('Email Delivery, Verification Links, Profile Sync & Admin User Management', async t => {
+  process.env.NODE_ENV = 'test';
+  const sentResendPayloads = [];
+  const emailService = new EmailService({
+    resendApiKey: 're_test_mock_key',
+    from: 'TRAVELGO <no-reply@travelgo.app>',
+    fetchImpl: async (url, init) => {
+      sentResendPayloads.push({ url, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'email_resend_123' })
+      };
+    }
+  });
+
+  const store = new TravelGoDataStore({ persistPath: null });
+  store.users.set('adm_mgr_1', {
+    id: 'adm_mgr_1',
+    name: 'Manager Admin',
+    email: 'mgr.admin@travelgo.test',
+    passwordHash: hashPassword('AdminPass123!'),
+    role: UserRole.ADMIN,
+    accountStatus: AccountStatus.ACTIVE,
+    isEmailVerified: true,
+    authProvider: 'email',
+    linkedProviders: ['email'],
+    isGuest: false,
+    customPermissions: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+
+  const server = createApp({ store, emailService });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  t.after(() => server.close());
+
+  let userToken = '';
+  let createdUserId = '';
+
+  await t.test('Registration sends verification email via Resend and verification link activates account', async () => {
+    const regRes = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Yasmine Khelifi',
+        email: 'yasmine@example.com',
+        password: 'TravelPass123',
+        role: 'partner'
+      })
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = await regRes.json();
+    assert.equal(regBody.emailDelivery.sent, true);
+    assert.equal(regBody.emailDelivery.provider, 'resend');
+    assert.equal(sentResendPayloads.length, 1);
+    assert.equal(sentResendPayloads[0].body.to[0], 'yasmine@example.com');
+    assert.ok(regBody.devVerificationToken);
+
+    // Clicking the email verification link activates the account
+    const linkRes = await fetch(
+      `${baseUrl}/api/v1/auth/verify-email-link?token=${encodeURIComponent(regBody.devVerificationToken)}`
+    );
+    assert.equal(linkRes.status, 200);
+    const html = await linkRes.text();
+    assert.ok(html.includes('Email Verified Successfully'));
+
+    // Now login works
+    const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'yasmine@example.com', password: 'TravelPass123' })
+    });
+    assert.equal(loginRes.status, 200);
+    const loginBody = await loginRes.json();
+    userToken = loginBody.accessToken;
+    assert.equal(loginBody.user.role, 'partner');
+  });
+
+  await t.test('Authenticated user can read and update their profile via /auth/me and /auth/profile', async () => {
+    const meRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${userToken}` }
+    });
+    assert.equal(meRes.status, 200);
+    const meBody = await meRes.json();
+    assert.equal(meBody.user.email, 'yasmine@example.com');
+
+    const patchRes = await fetch(`${baseUrl}/api/v1/auth/profile`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`
+      },
+      body: JSON.stringify({
+        name: 'Yasmine Updated',
+        phoneNumber: '+213555000111',
+        preferredLanguage: 'ar',
+        preferredCurrency: 'EUR'
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patchBody = await patchRes.json();
+    assert.equal(patchBody.user.name, 'Yasmine Updated');
+    assert.equal(patchBody.user.preferredLanguage, 'ar');
+    assert.equal(patchBody.user.preferredCurrency, 'EUR');
+  });
+
+  await t.test('Admin can create, edit, verify email, trigger reset, deactivate and delete users', async () => {
+    const admLogin = await fetch(`${baseUrl}/api/v1/auth/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'mgr.admin@travelgo.test', password: 'AdminPass123!' })
+    });
+    assert.equal(admLogin.status, 200);
+    const { accessToken: adminToken } = await admLogin.json();
+
+    // 1. Admin creates an unverified customer
+    const createRes = await fetch(`${baseUrl}/api/v1/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        name: 'Karim AdminCreated',
+        email: 'karim.created@example.com',
+        password: 'Password123',
+        role: 'user',
+        markVerified: false
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const createBody = await createRes.json();
+    createdUserId = createBody.user.id;
+    assert.equal(createBody.user.isEmailVerified, false);
+
+    // 2. Admin manually verifies email
+    const verifyRes = await fetch(`${baseUrl}/api/v1/admin/users/${createdUserId}/verify-email`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyBody = await verifyRes.json();
+    assert.equal(verifyBody.user.isEmailVerified, true);
+    assert.equal(verifyBody.user.accountStatus, 'active');
+
+    // 3. Admin edits user details
+    const editRes = await fetch(`${baseUrl}/api/v1/admin/users/${createdUserId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        name: 'Karim Edited',
+        phoneNumber: '+213777112233'
+      })
+    });
+    assert.equal(editRes.status, 200);
+    const editBody = await editRes.json();
+    assert.equal(editBody.user.name, 'Karim Edited');
+    assert.equal(editBody.user.phoneNumber, '+213777112233');
+
+    // 4. Admin triggers password reset email
+    const resetRes = await fetch(`${baseUrl}/api/v1/admin/users/${createdUserId}/reset-password`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(resetRes.status, 200);
+    const resetBody = await resetRes.json();
+    assert.equal(resetBody.emailDelivery.sent, true);
+
+    // 5. Admin soft-deactivates then permanently deletes user
+    const deactRes = await fetch(`${baseUrl}/api/v1/admin/users/${createdUserId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(deactRes.status, 200);
+    const deactBody = await deactRes.json();
+    assert.equal(deactBody.user.accountStatus, 'deactivated');
+
+    const delRes = await fetch(`${baseUrl}/api/v1/admin/users/${createdUserId}?permanent=true`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(delRes.status, 200);
+    const delBody = await delRes.json();
+    assert.equal(delBody.deleted, true);
+  });
+
+  await t.test('PostgresStoreAdapter executes schema, hydration, upsert and delete against Pool', async () => {
+    const executedQueries = [];
+    const mockPool = {
+      query: async (sql, params) => {
+        executedQueries.push({ sql: sql.trim(), params });
+        if (sql.includes('FROM public.profiles p')) {
+          return {
+            rows: [
+              {
+                id: '11111111-1111-4111-8111-111111111111',
+                name: 'PG Hydrated User',
+                email: 'pg.user@example.com',
+                role: 'user',
+                account_status: 'active',
+                is_email_verified: true,
+                auth_provider: 'email',
+                linked_providers: ['email'],
+                preferred_language: 'fr',
+                preferred_currency: 'EUR',
+                is_guest: false,
+                custom_permissions: []
+              }
+            ]
+          };
+        }
+        return { rows: [] };
+      },
+      end: async () => {}
+    };
+
+    const adapter = new PostgresStoreAdapter({ pool: mockPool });
+    const pgStore = new TravelGoDataStore({ persistPath: null, postgresAdapter: adapter });
+    const ok = await adapter.hydrateStore(pgStore);
+    assert.equal(ok, true);
+    assert.ok(pgStore.findUserByEmail('pg.user@example.com'));
+
+    await pgStore.deleteUserRecord('11111111-1111-4111-8111-111111111111');
+    assert.equal(pgStore.findUserByEmail('pg.user@example.com'), null);
+    assert.ok(executedQueries.some(q => q.sql.startsWith('DELETE FROM public.profiles')));
+  });
+});

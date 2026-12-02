@@ -77,6 +77,12 @@
   "auth_email_verified_ready": "تم تأكيد بريدك الإلكتروني! يمكنك الآن تسجيل الدخول.",
   "auth_email_still_unverified": "لم يتم تأكيد البريد الإلكتروني بعد. يرجى التحقق من بريدك.",
   "auth_back_to_login": "العودة لتسجيل الدخول",
+  "auth_reset_code": "رمز إعادة التعيين",
+  "auth_new_password": "كلمة المرور الجديدة",
+  "auth_confirm_reset_btn": "تغيير كلمة المرور",
+  "auth_reset_code_sent_to": "تم إرسال رمز إعادة التعيين إلى",
+  "auth_password_reset_success": "تم تحديث كلمة المرور بنجاح. يمكنك الآن تسجيل الدخول.",
+  "auth_offline_sandbox_code_notice": "وضع الاختبار المحلي (بدون خادم) — رمز التحقق",
 
   "home_greeting_morning": "صباح الخير",
   "home_greeting_afternoon": "مساء الخير",

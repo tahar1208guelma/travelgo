@@ -10,13 +10,15 @@ import path from 'node:path';
 import { config } from './config/environment.js';
 import { ApiSchemas, ValidationError } from './schemas/api_schemas.js';
 import { rateLimiters } from './middleware/rate_limiter.js';
-import { registerUserLookup, signJwt, UserRole } from './middleware/auth.js';
+import { registerUserLookup, requireAuth, signJwt, UserRole } from './middleware/auth.js';
 import { auditLogger } from './middleware/audit_logger.js';
 import { CommissionCalculator } from './services/commission_calculator.js';
 import { ZeroSecretProxyService } from './services/zero_secret_proxy.js';
 import { TravelGoDataStore } from './services/data_store.js';
 import { AuthError, AuthService } from './services/auth_service.js';
 import { AdminDataService } from './services/admin_data_service.js';
+import { EmailService } from './services/email_service.js';
+import { PostgresStoreAdapter } from './services/postgres_store.js';
 import { handleAdminRoutes } from './routes/admin_routes.js';
 
 function parseRequestBody(req) {
@@ -68,9 +70,16 @@ export function createApp(options = {}) {
     ? null
     : options.persistPath || process.env.STORE_FILE_PATH || path.resolve(process.cwd(), 'data', 'travelgo_store.json');
 
-  const store = options.store || new TravelGoDataStore({ persistPath: defaultPersistPath });
-  const authService = new AuthService(store);
-  const adminService = new AdminDataService(store);
+  const postgresAdapter =
+    options.postgresAdapter ||
+    (!isTestEnv && PostgresStoreAdapter.isRealConnectionString(config.databaseUrl)
+      ? new PostgresStoreAdapter({ connectionString: config.databaseUrl })
+      : null);
+
+  const store = options.store || new TravelGoDataStore({ persistPath: defaultPersistPath, postgresAdapter });
+  const emailService = options.emailService || new EmailService();
+  const authService = new AuthService(store, { emailService });
+  const adminService = new AdminDataService(store, { emailService });
 
   registerUserLookup(userId => store.users.get(userId));
 
@@ -126,7 +135,9 @@ export function createApp(options = {}) {
             zeroClientSecrets: true,
             rlsEnforced: true,
             rateLimitingActive: true,
-            rbacEnforced: true
+            rbacEnforced: true,
+            postgresConnected: Boolean(postgresAdapter?.isReady),
+            emailProvider: emailService.activeProvider
           }
         });
         return;
@@ -141,14 +152,47 @@ export function createApp(options = {}) {
           standardAffiliateFeeUSD: store.platformConfig.standardAffiliateFeeUSD,
           supportedLanguages: ['en', 'fr', 'ar'],
           maintenanceMode: store.platformConfig.maintenanceMode,
+          allowPublicRegistration: store.platformConfig.allowPublicRegistration,
+          requireEmailVerification: store.platformConfig.requireEmailVerification,
+          emailDeliveryConfigured: emailService.isConfigured,
+          googleOAuthConfigured: Boolean(config.oauth.googleClientId),
+          appleOAuthConfigured: Boolean(config.oauth.appleClientId),
           announcements: store.announcements.filter(a => a.isPublished)
         });
         return;
       }
 
-      // 3. Authentication Endpoints (Strict Auth Rate Limiter)
+      // 3. Authentication Endpoints (Strict Auth Rate Limiter on Auth Mutations)
+      const isAuthMutation =
+        req.method === 'POST' &&
+        [
+          '/api/v1/auth/register',
+          '/api/v1/auth/login',
+          '/api/v1/auth/admin/login',
+          '/api/v1/auth/resend-verification',
+          '/api/v1/auth/forgot-password',
+          '/api/v1/auth/reset-password'
+        ].includes(pathname);
+
+      if (isAuthMutation && !isTestEnv) {
+        const authCheck = rateLimiters.auth.check(clientKey);
+        if (!authCheck.allowed) {
+          sendJson(
+            res,
+            429,
+            {
+              error: 'RATE_LIMITED',
+              message: 'Too many authentication attempts. Please retry shortly.',
+              retryAfterSeconds: authCheck.resetTime
+            },
+            { 'Retry-After': authCheck.resetTime }
+          );
+          return;
+        }
+      }
+
       if (pathname === '/api/v1/auth/register' && req.method === 'POST') {
-        const result = authService.registerWithEmail({
+        const result = await authService.registerWithEmail({
           name: req.body.name,
           email: req.body.email,
           password: req.body.password,
@@ -159,7 +203,7 @@ export function createApp(options = {}) {
       }
 
       if (pathname === '/api/v1/auth/verify-email' && req.method === 'POST') {
-        const result = authService.verifyEmail({
+        const result = await authService.verifyEmail({
           email: req.body.email,
           code: req.body.code,
           token: req.body.token
@@ -168,8 +212,34 @@ export function createApp(options = {}) {
         return;
       }
 
+      if (pathname === '/api/v1/auth/verify-email-link' && req.method === 'GET') {
+        try {
+          const result = await authService.verifyEmail({ token: query.token });
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(
+            `<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:520px;margin:60px auto;text-align:center;">
+            <h1 style="color:#0f4c81;">TRAVEL GO</h1>
+            <h2 style="color:#0d9488;">Email Verified Successfully</h2>
+            <p>${result.user.email} is now active. You may return to the TRAVEL GO app and sign in.</p>
+            </body></html>`
+          );
+        } catch (err) {
+          res.statusCode = err.statusCode || 400;
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(
+            `<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:520px;margin:60px auto;text-align:center;">
+            <h1 style="color:#0f4c81;">TRAVEL GO</h1>
+            <h2 style="color:#b91c1c;">Verification Failed</h2>
+            <p>${err.message}</p>
+            </body></html>`
+          );
+        }
+        return;
+      }
+
       if (pathname === '/api/v1/auth/resend-verification' && req.method === 'POST') {
-        const result = authService.resendVerificationEmail(req.body.email);
+        const result = await authService.resendVerificationEmail(req.body.email);
         sendJson(res, 200, result);
         return;
       }
@@ -202,18 +272,55 @@ export function createApp(options = {}) {
       }
 
       if (pathname === '/api/v1/auth/forgot-password' && req.method === 'POST') {
-        const result = authService.requestPasswordReset(req.body.email);
+        const result = await authService.requestPasswordReset(req.body.email);
         sendJson(res, 200, result);
         return;
       }
 
       if (pathname === '/api/v1/auth/reset-password' && req.method === 'POST') {
-        const result = authService.confirmPasswordReset({
+        const result = await authService.confirmPasswordReset({
           email: req.body.email,
           code: req.body.code,
           newPassword: req.body.newPassword
         });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/v1/auth/me' && req.method === 'GET') {
+        requireAuth(req, res, () => {
+          sendJson(res, 200, authService.getProfile(req.user.id));
+        });
+        return;
+      }
+
+      if (pathname === '/api/v1/auth/profile' && (req.method === 'PATCH' || req.method === 'PUT')) {
+        requireAuth(req, res, () => {
+          Promise.resolve(authService.updateProfile(req.user.id, req.body))
+            .then(result => sendJson(res, 200, result))
+            .catch(err => {
+              if (err instanceof AuthError) {
+                sendJson(res, err.statusCode, { error: err.code, message: err.message, ...err.extra });
+              } else {
+                sendJson(res, 500, { error: 'Internal Server Error', message: err.message });
+              }
+            });
+        });
+        return;
+      }
+
+      if (pathname === '/api/v1/auth/change-password' && req.method === 'POST') {
+        requireAuth(req, res, () => {
+          Promise.resolve(authService.changePassword(req.user.id, req.body))
+            .then(result => sendJson(res, 200, result))
+            .catch(err => {
+              if (err instanceof AuthError) {
+                sendJson(res, err.statusCode, { error: err.code, message: err.message, ...err.extra });
+              } else {
+                sendJson(res, 500, { error: 'Internal Server Error', message: err.message });
+              }
+            });
+        });
         return;
       }
 
@@ -477,5 +584,13 @@ export function createApp(options = {}) {
   server.store = store;
   server.authService = authService;
   server.adminService = adminService;
+  server.emailService = emailService;
+  server.postgresAdapter = postgresAdapter;
+  server.initPersistence = async () => {
+    if (postgresAdapter?.isEnabled) {
+      return await postgresAdapter.hydrateStore(store);
+    }
+    return false;
+  };
   return server;
 }

@@ -36,6 +36,19 @@ class AuthController extends StateNotifier<AsyncValue<UserEntity?>> {
   bool get isAdmin => state.value?.isAdmin ?? false;
   bool get isSuperAdmin => state.value?.isSuperAdmin ?? false;
   bool get isPartner => state.value?.isPartner ?? false;
+  bool get isBackendConfigured {
+    final repo = _repository;
+    if (repo is AuthRepositoryImpl) return repo.isBackendConfigured;
+    return false;
+  }
+
+  String? getOfflineSandboxVerificationCode(String email) {
+    final repo = _repository;
+    if (repo is AuthRepositoryImpl) {
+      return repo.getOfflineSandboxCodeIfApplicable(email);
+    }
+    return null;
+  }
 
   void _clearErrors() {
     lastErrorMessage = null;

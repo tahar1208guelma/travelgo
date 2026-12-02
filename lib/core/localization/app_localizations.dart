@@ -143,6 +143,12 @@ class AppLocalizations {
     'auth_email_verified_ready': 'Your email is verified! Please sign in to continue.',
     'auth_email_still_unverified': 'Your email is still unverified. Please check your inbox.',
     'auth_back_to_login': 'Back to Sign In',
+    'auth_reset_code': 'Reset Code',
+    'auth_new_password': 'New Password',
+    'auth_confirm_reset_btn': 'Reset Password',
+    'auth_reset_code_sent_to': 'Reset code dispatched to',
+    'auth_password_reset_success': 'Password updated successfully. You may now sign in.',
+    'auth_offline_sandbox_code_notice': 'Offline Sandbox Mode (no backend URL set) — Verification code',
     'auth_otp_code': 'Verification Code',
     'auth_otp_hint': 'Enter 6-digit code',
   };
@@ -245,6 +251,12 @@ class AppLocalizations {
     'ai_budget_title': 'Répartition du budget de voyage',
     'ai_badge_verified': 'Tarif en direct vérifié',
     'ai_thinking': 'L\'IA recherche et prépare votre itinéraire...',
+    'auth_reset_code': 'Code de réinitialisation',
+    'auth_new_password': 'Nouveau mot de passe',
+    'auth_confirm_reset_btn': 'Réinitialiser le mot de passe',
+    'auth_reset_code_sent_to': 'Code envoyé à',
+    'auth_password_reset_success': 'Mot de passe mis à jour avec succès. Vous pouvez vous connecter.',
+    'auth_offline_sandbox_code_notice': 'Mode Sandbox hors ligne — Code de vérification',
   };
 
   static Map<String, String> _flattenJson(Map<String, dynamic> json, [String prefix = '']) {

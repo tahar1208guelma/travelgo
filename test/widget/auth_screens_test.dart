@@ -7,6 +7,7 @@ import 'package:travelgo/core/services/storage_service.dart';
 import 'package:travelgo/features/authentication/data/repositories/auth_repository_impl.dart';
 import 'package:travelgo/features/authentication/presentation/controllers/auth_controller.dart';
 import 'package:travelgo/features/authentication/presentation/screens/email_verification_screen.dart';
+import 'package:travelgo/features/authentication/presentation/screens/forgot_password_screen.dart';
 import 'package:travelgo/features/authentication/presentation/screens/login_screen.dart';
 import 'package:travelgo/features/authentication/presentation/screens/register_screen.dart';
 
@@ -66,5 +67,21 @@ void main() {
     expect(find.text('Verify Email'), findsNWidgets(2)); // AppBar + Primary button
     expect(find.text('Resend Verification Email'), findsOneWidget);
     expect(find.text('Refresh Verification Status'), findsOneWidget);
+  });
+
+  testWidgets('ForgotPasswordScreen transitions from email request to code & new password form', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await StorageService.init();
+
+    await tester.pumpWidget(wrapWithApp(const ForgotPasswordScreen(), storage));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField).first, 'traveler@travelgo.com');
+    await tester.tap(find.text('Send Reset Link'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Reset Code'), findsOneWidget);
+    expect(find.text('New Password'), findsOneWidget);
+    expect(find.text('Reset Password'), findsOneWidget);
   });
 }
