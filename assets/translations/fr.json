@@ -64,6 +64,12 @@
   "auth_email_verified_ready": "Votre e-mail est vérifié ! Vous pouvez vous connecter.",
   "auth_email_still_unverified": "Votre e-mail n'est pas encore vérifié.",
   "auth_back_to_login": "Retour à la connexion",
+  "auth_reset_code": "Code de réinitialisation",
+  "auth_new_password": "Nouveau mot de passe",
+  "auth_confirm_reset_btn": "Réinitialiser le mot de passe",
+  "auth_reset_code_sent_to": "Code envoyé à",
+  "auth_password_reset_success": "Mot de passe mis à jour avec succès. Vous pouvez vous connecter.",
+  "auth_offline_sandbox_code_notice": "Mode Sandbox hors ligne — Code de vérification",
 
   "home_greeting_morning": "Bonjour",
   "home_greeting_afternoon": "Bon après-midi",

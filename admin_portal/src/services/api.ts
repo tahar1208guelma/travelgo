@@ -2,6 +2,8 @@ const BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
   'http://localhost:4000/api/v1';
 
+export const API_BASE_URL = BASE_URL;
+
 const TOKEN_KEY = 'travelgo_admin_jwt_v1';
 const USER_KEY = 'travelgo_admin_user_v1';
 
@@ -37,10 +39,17 @@ export async function apiRequest<T = any>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      headers
+    });
+  } catch {
+    throw new Error(
+      `Cannot reach TRAVEL GO Backend Gateway (${BASE_URL}). Verify the backend server is online and VITE_API_BASE_URL is configured.`
+    );
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

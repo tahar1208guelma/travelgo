@@ -16,6 +16,7 @@ import {
 } from '../middleware/auth.js';
 import { auditLogger } from '../middleware/audit_logger.js';
 import { hashPassword, verifyPassword } from './data_store.js';
+import { EmailService } from './email_service.js';
 
 export class AuthError extends Error {
   constructor(statusCode, code, message, extra = {}) {
@@ -32,8 +33,9 @@ const RESEND_COOLDOWN_MS = 30 * 1000;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 
 export class AuthService {
-  constructor(store) {
+  constructor(store, options = {}) {
     this.store = store;
+    this.emailService = options.emailService || new EmailService();
     this.resendTracker = new Map();
   }
 
@@ -62,9 +64,12 @@ export class AuthService {
 
   /**
    * Public Email & Password Registration.
-   * Always creates account in UNVERIFIED state and prevents Admin/SuperAdmin self-assignment.
+   * Always creates account in UNVERIFIED state (unless disabled in config) and prevents Admin/SuperAdmin self-assignment.
    */
-  registerWithEmail({ name, email, password, requestedRole = UserRole.USER }) {
+  async registerWithEmail({ name, email, password, requestedRole = UserRole.USER }) {
+    if (this.store.platformConfig?.allowPublicRegistration === false) {
+      throw new AuthError(403, 'REGISTRATION_DISABLED', 'Public registration is currently disabled by an administrator.');
+    }
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
       throw new AuthError(400, 'INVALID_NAME', 'Full name must be at least 2 characters.');
     }
@@ -87,6 +92,7 @@ export class AuthService {
         ? UserRole.PARTNER
         : UserRole.USER;
 
+    const requireVerification = this.store.platformConfig?.requireEmailVerification !== false;
     const code = String(crypto.randomInt(100000, 999999));
     const verificationToken = `ver_${crypto.randomBytes(24).toString('hex')}`;
     const now = new Date();
@@ -99,43 +105,56 @@ export class AuthService {
       email: cleanEmail,
       passwordHash: hashPassword(password),
       role: safeRole,
-      accountStatus: AccountStatus.UNVERIFIED,
-      isEmailVerified: false,
+      accountStatus: requireVerification ? AccountStatus.UNVERIFIED : AccountStatus.ACTIVE,
+      isEmailVerified: !requireVerification,
       authProvider: 'email',
       linkedProviders: ['email'],
       preferredLanguage: 'en',
       preferredCurrency: 'USD',
       isGuest: false,
       customPermissions: [],
-      verificationCode: code,
-      verificationToken,
-      verificationExpiresAt: expiresAt.toISOString(),
+      verificationCode: requireVerification ? code : null,
+      verificationToken: requireVerification ? verificationToken : null,
+      verificationExpiresAt: requireVerification ? expiresAt.toISOString() : null,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       lastLoginAt: null
     };
 
     this.store.users.set(id, userRecord);
-    this.store.save();
+    await this.store.syncUser(userRecord);
 
     auditLogger.log({
-      action: 'USER_REGISTERED_UNVERIFIED',
+      action: requireVerification ? 'USER_REGISTERED_UNVERIFIED' : 'USER_REGISTERED_ACTIVE',
       userId: id,
       entityType: 'auth',
       entityId: id,
       details: { email: cleanEmail, role: safeRole }
     });
 
+    let emailDelivery = { sent: false, provider: this.emailService.activeProvider };
+    if (requireVerification) {
+      emailDelivery = await this.emailService.sendVerificationEmail({
+        to: cleanEmail,
+        name: userRecord.name,
+        code,
+        verificationToken
+      });
+    }
+
     const response = {
       success: true,
-      requiresEmailVerification: true,
-      message: 'Account created. Please verify your email address before logging in.',
+      requiresEmailVerification: requireVerification,
+      emailDelivery,
+      message: requireVerification
+        ? 'Account created. Please verify your email address before logging in.'
+        : 'Account created and activated.',
       user: this.store.sanitizeUser(userRecord),
-      verificationExpiresAt: expiresAt.toISOString()
+      verificationExpiresAt: requireVerification ? expiresAt.toISOString() : null
     };
 
     // Only expose verification preview in non-production automated test environments
-    if (process.env.NODE_ENV === 'test' || process.env.EXPOSE_DEV_VERIFICATION_CODE === 'true') {
+    if (requireVerification && (process.env.NODE_ENV === 'test' || process.env.EXPOSE_DEV_VERIFICATION_CODE === 'true')) {
       response.devVerificationCode = code;
       response.devVerificationToken = verificationToken;
     }
@@ -146,7 +165,7 @@ export class AuthService {
   /**
    * Verifies email using either 6-digit code or verification token.
    */
-  verifyEmail({ email, code, token }) {
+  async verifyEmail({ email, code, token }) {
     let targetUser = null;
 
     if (token) {
@@ -201,7 +220,7 @@ export class AuthService {
     targetUser.updatedAt = new Date().toISOString();
     targetUser.lastLoginAt = new Date().toISOString();
 
-    this.store.save();
+    await this.store.syncUser(targetUser);
 
     auditLogger.log({
       action: 'EMAIL_VERIFIED',
@@ -224,7 +243,7 @@ export class AuthService {
   /**
    * Re-sends a fresh verification code/link with rate limiting cooldown.
    */
-  resendVerificationEmail(email) {
+  async resendVerificationEmail(email) {
     const cleanEmail = AuthService.validateEmail(email);
     const user = this.store.findUserByEmail(cleanEmail);
     if (!user) {
@@ -257,18 +276,26 @@ export class AuthService {
     user.updatedAt = new Date().toISOString();
 
     this.resendTracker.set(cleanEmail, Date.now());
-    this.store.save();
+    await this.store.syncUser(user);
+
+    const emailDelivery = await this.emailService.sendVerificationEmail({
+      to: cleanEmail,
+      name: user.name,
+      code,
+      verificationToken
+    });
 
     auditLogger.log({
       action: 'VERIFICATION_EMAIL_RESENT',
       userId: user.id,
       entityType: 'auth',
       entityId: user.id,
-      details: { email: cleanEmail }
+      details: { email: cleanEmail, provider: emailDelivery.provider, sent: emailDelivery.sent }
     });
 
     const result = {
       success: true,
+      emailDelivery,
       message: 'A new verification email has been sent.',
       verificationExpiresAt: expiresAt.toISOString()
     };
@@ -610,7 +637,7 @@ export class AuthService {
     return payload;
   }
 
-  requestPasswordReset(email) {
+  async requestPasswordReset(email) {
     const cleanEmail = AuthService.validateEmail(email);
     const user = this.store.findUserByEmail(cleanEmail);
     if (!user) {
@@ -626,18 +653,25 @@ export class AuthService {
     user.passwordResetCode = resetCode;
     user.passwordResetExpiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
     user.updatedAt = new Date().toISOString();
-    this.store.save();
+    await this.store.syncUser(user);
+
+    const emailDelivery = await this.emailService.sendPasswordResetEmail({
+      to: cleanEmail,
+      name: user.name,
+      code: resetCode
+    });
 
     auditLogger.log({
       action: 'PASSWORD_RESET_REQUESTED',
       userId: user.id,
       entityType: 'auth',
       entityId: user.id,
-      details: { email: cleanEmail }
+      details: { email: cleanEmail, sent: emailDelivery.sent }
     });
 
     const response = {
       success: true,
+      emailDelivery,
       message: 'If an account exists for this email, password reset instructions have been sent.'
     };
     if (process.env.NODE_ENV === 'test' || process.env.EXPOSE_DEV_VERIFICATION_CODE === 'true') {
@@ -646,7 +680,7 @@ export class AuthService {
     return response;
   }
 
-  confirmPasswordReset({ email, code, newPassword }) {
+  async confirmPasswordReset({ email, code, newPassword }) {
     const cleanEmail = AuthService.validateEmail(email);
     AuthService.validatePasswordStrength(newPassword);
 
@@ -662,7 +696,7 @@ export class AuthService {
     user.passwordResetCode = null;
     user.passwordResetExpiresAt = null;
     user.updatedAt = new Date().toISOString();
-    this.store.save();
+    await this.store.syncUser(user);
 
     auditLogger.log({
       action: 'PASSWORD_RESET_COMPLETED',
@@ -675,6 +709,83 @@ export class AuthService {
       success: true,
       message: 'Password updated successfully. You may now sign in.'
     };
+  }
+
+  getProfile(userId) {
+    const user = this.store.users.get(userId);
+    if (!user) {
+      throw new AuthError(404, 'USER_NOT_FOUND', 'User session not found.');
+    }
+    return {
+      success: true,
+      user: this.store.sanitizeUser(user),
+      permissions: getPermissionsForUser(user)
+    };
+  }
+
+  async updateProfile(userId, { name, phoneNumber, profileImage, preferredLanguage, preferredCurrency }) {
+    const user = this.store.users.get(userId);
+    if (!user) {
+      throw new AuthError(404, 'USER_NOT_FOUND', 'User session not found.');
+    }
+
+    if (name !== undefined) {
+      if (typeof name !== 'string' || name.trim().length < 2) {
+        throw new AuthError(400, 'INVALID_NAME', 'Full name must be at least 2 characters.');
+      }
+      user.name = name.trim();
+    }
+    if (phoneNumber !== undefined) {
+      user.phoneNumber = phoneNumber ? String(phoneNumber).trim() : null;
+    }
+    if (profileImage !== undefined) {
+      user.profileImage = profileImage ? String(profileImage).trim() : null;
+    }
+    if (preferredLanguage !== undefined && ['en', 'ar', 'fr'].includes(String(preferredLanguage).toLowerCase())) {
+      user.preferredLanguage = String(preferredLanguage).toLowerCase();
+    }
+    if (preferredCurrency !== undefined && typeof preferredCurrency === 'string' && preferredCurrency.trim().length === 3) {
+      user.preferredCurrency = preferredCurrency.trim().toUpperCase();
+    }
+
+    user.updatedAt = new Date().toISOString();
+    await this.store.syncUser(user);
+
+    auditLogger.log({
+      action: 'USER_PROFILE_UPDATED',
+      userId: user.id,
+      entityType: 'user',
+      entityId: user.id
+    });
+
+    return {
+      success: true,
+      user: this.store.sanitizeUser(user)
+    };
+  }
+
+  async changePassword(userId, { currentPassword, newPassword }) {
+    const user = this.store.users.get(userId);
+    if (!user) {
+      throw new AuthError(404, 'USER_NOT_FOUND', 'User account not found.');
+    }
+    if (user.passwordHash && !verifyPassword(currentPassword || '', user.passwordHash)) {
+      throw new AuthError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
+    }
+    AuthService.validatePasswordStrength(newPassword);
+
+    user.passwordHash = hashPassword(newPassword);
+    user.updatedAt = new Date().toISOString();
+    await this.store.syncUser(user);
+
+    auditLogger.log({
+      action: 'USER_PASSWORD_CHANGED',
+      userId: user.id,
+      entityType: 'auth',
+      entityId: user.id
+    });
+
+    return { success: true, message: 'Password updated successfully.' };
   }
 
   _issueUserToken(user) {

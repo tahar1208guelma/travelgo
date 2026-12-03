@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Lock, Mail, ShieldCheck, AlertCircle } from 'lucide-react';
-import { apiRequest, saveAdminSession } from '../services/api';
+import { API_BASE_URL, apiRequest, saveAdminSession } from '../services/api';
 
 interface LoginPageProps {
   onSuccess: (user: any) => void;
@@ -118,6 +118,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
         >
           <strong>Security Notice:</strong> No public admin registration exists. Initial Super Admin accounts are provisioned via{' '}
           <code>backend/src/scripts/bootstrap_super_admin.js</code>.
+          <div style={{ marginTop: 6 }}>
+            Gateway: <code>{API_BASE_URL}</code>
+          </div>
         </div>
       </div>
     </div>

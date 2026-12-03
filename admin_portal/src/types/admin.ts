@@ -26,6 +26,8 @@ export interface AdminUser {
   authProvider: string;
   linkedProviders?: string[];
   phoneNumber?: string;
+  preferredLanguage?: string;
+  preferredCurrency?: string;
   partnerVerificationStatus?: string;
   businessName?: string;
   propertiesCount?: number;

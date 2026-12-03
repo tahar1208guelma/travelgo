@@ -26,6 +26,10 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install Backend Dependencies
+        working-directory: backend
+        run: npm ci
+
       - name: Run Backend & Zero-Secret Security Suite
         run: node --test backend/tests/**/*.test.js
 

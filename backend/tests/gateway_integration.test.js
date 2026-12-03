@@ -31,7 +31,8 @@ test('Backend Gateway - E2E Integration Suite', async (t) => {
   });
 
   await t.test('GET /api/v1/search/flights returns verified flight inventory with $1.00 platform fee', async () => {
-    const res = await fetch(`${baseUrl}/api/v1/search/flights?origin=ALG&destination=DXB&departureDate=2026-12-01&adults=1&cabinClass=economy`);
+    const depDate = new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
+    const res = await fetch(`${baseUrl}/api/v1/search/flights?origin=ALG&destination=DXB&departureDate=${depDate}&adults=1&cabinClass=economy`);
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.success, true);

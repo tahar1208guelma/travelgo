@@ -134,6 +134,8 @@ class _EmailVerificationScreenState extends ConsumerState<EmailVerificationScree
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final authCtrl = ref.read(authStateProvider.notifier);
+    final sandboxCode = authCtrl.getOfflineSandboxVerificationCode(widget.email);
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
@@ -223,6 +225,34 @@ class _EmailVerificationScreenState extends ConsumerState<EmailVerificationScree
                       const SizedBox(width: AppSpacing.sm),
                       Expanded(
                         child: Text(_successMessage!, style: const TextStyle(color: AppColors.success, fontSize: 13)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              if (sandboxCode != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.developer_mode_rounded, color: AppColors.warning),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          '${context.tr('auth_offline_sandbox_code_notice')}: $sandboxCode',
+                          style: const TextStyle(
+                            color: AppColors.warning,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ],
                   ),

@@ -50,6 +50,26 @@ export const config = {
     expiresIn: process.env.JWT_EXPIRES_IN || '7d'
   },
 
+  gatewayPublicUrl: process.env.GATEWAY_PUBLIC_URL || `http://localhost:${parseInt(process.env.PORT || '4000', 10)}`,
+
+  oauth: {
+    googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+    appleClientId: process.env.APPLE_CLIENT_ID || '',
+    appleTeamId: process.env.APPLE_TEAM_ID || ''
+  },
+
+  email: {
+    from: process.env.EMAIL_FROM || 'TRAVELGO <no-reply@travelgo.app>',
+    resendApiKey: process.env.RESEND_API_KEY || '',
+    smtp: {
+      host: process.env.SMTP_HOST || '',
+      port: parseInt(process.env.SMTP_PORT || '587', 10),
+      secure: process.env.SMTP_SECURE === 'true',
+      user: process.env.SMTP_USER || '',
+      pass: process.env.SMTP_PASS || ''
+    }
+  },
+
   // Financial Commissions
   commission: {
     standardDirectFeeUSD: parseFloat(process.env.STANDARD_DIRECT_FEE_USD || '1.00'),

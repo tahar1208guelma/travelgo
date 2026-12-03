@@ -4,14 +4,20 @@
 -- Platform: TravelGo Production Database (PostgreSQL / Supabase)
 -- =============================================================================
 
--- Ensure auth schema and mock users table exist for standalone local environments
-CREATE SCHEMA IF NOT EXISTS auth;
-CREATE TABLE IF NOT EXISTS auth.users (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email TEXT UNIQUE,
-    raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT now()
-);
+-- Ensure auth schema and mock users table exist ONLY in standalone non-Supabase Postgres
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'auth') THEN
+        CREATE SCHEMA auth;
+    END IF;
+    IF to_regclass('auth.users') IS NULL THEN
+        CREATE TABLE auth.users (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email TEXT UNIQUE,
+            raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ DEFAULT now()
+        );
+    END IF;
+END $$;
 
 -- 1. Idempotent Custom Types & Enums
 DO $$ BEGIN

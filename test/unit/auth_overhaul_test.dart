@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:travelgo/core/errors/exceptions.dart';
 import 'package:travelgo/core/services/storage_service.dart';
+import 'package:travelgo/features/authentication/data/datasources/auth_http_client.dart';
 import 'package:travelgo/features/authentication/data/repositories/auth_repository_impl.dart';
 import 'package:travelgo/features/authentication/domain/entities/user_entity.dart';
 
@@ -195,6 +196,72 @@ void main() {
         () => networkRepo.signInWithGoogle(idToken: 'valid_token'),
         throwsA(isA<NetworkException>()),
       );
+    });
+
+    test('Profile updates and session checks sync with backend HTTP transport', () async {
+      final calls = <String>[];
+      var isSuspended = false;
+      final fakeUser = {
+        'id': 'usr_sync_1',
+        'name': 'Original Name',
+        'email': 'sync@example.com',
+        'role': 'user',
+        'isGuest': false,
+        'isEmailVerified': true,
+        'accountStatus': 'active',
+        'authProvider': 'email',
+        'createdAt': DateTime.now().toIso8601String(),
+        'updatedAt': DateTime.now().toIso8601String(),
+      };
+
+      final syncRepo = AuthRepositoryImpl(
+        storage,
+        backendBaseUrl: 'https://api.travelgo.test/api/v1',
+        httpTransport: (method, uri, body, headers) async {
+          calls.add('$method ${uri.path}');
+          if (uri.path.endsWith('/auth/login')) {
+            return AuthHttpResponse(
+              statusCode: 200,
+              body: jsonEncode({'accessToken': 'jwt_sync_123', 'user': fakeUser}),
+            );
+          }
+          if (uri.path.endsWith('/auth/profile') && method == 'PATCH') {
+            return AuthHttpResponse(
+              statusCode: 200,
+              body: jsonEncode({
+                'user': {...fakeUser, 'name': body!['name'], 'preferredLanguage': body['preferredLanguage']}
+              }),
+            );
+          }
+          if (uri.path.endsWith('/auth/me')) {
+            if (!isSuspended) {
+              return AuthHttpResponse(
+                statusCode: 200,
+                body: jsonEncode({'user': fakeUser}),
+              );
+            }
+            return AuthHttpResponse(
+              statusCode: 403,
+              body: jsonEncode({'error': 'AccountSuspended', 'message': 'Suspended'}),
+            );
+          }
+          return null;
+        },
+      );
+
+      final loggedIn = await syncRepo.loginWithEmail('sync@example.com', 'StrongPass99');
+      expect(loggedIn.name, 'Original Name');
+
+      final updated = await syncRepo.updateProfile(name: 'Synced Name', preferredLanguage: 'ar');
+      expect(updated.name, 'Synced Name');
+      expect(updated.preferredLanguage, 'ar');
+      expect(calls, contains('PATCH /api/v1/auth/profile'));
+
+      // If backend /auth/me returns 403 (suspended), local session is cleared
+      isSuspended = true;
+      final currentAfterSuspend = await syncRepo.getCurrentUser();
+      expect(currentAfterSuspend, isNull);
+      expect(storage.getAuthToken(), isNull);
     });
 
     test('Existing email user links cleanly with Google OAuth without duplicate profile', () async {

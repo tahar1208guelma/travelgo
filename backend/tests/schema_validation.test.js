@@ -8,12 +8,15 @@ import assert from 'node:assert/strict';
 import { ApiSchemas, ValidationError } from '../src/schemas/api_schemas.js';
 
 test('ApiSchemas - Flight Search Validation', async (t) => {
+  const futureDep = new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
+  const futureRet = new Date(Date.now() + 21 * 86400000).toISOString().split('T')[0];
+
   await t.test('accepts valid flight search query', () => {
     const valid = {
       origin: 'ALG',
       destination: 'DXB',
-      departureDate: '2026-12-01',
-      returnDate: '2026-12-10',
+      departureDate: futureDep,
+      returnDate: futureRet,
       adults: '2',
       cabinClass: 'economy'
     };
@@ -55,8 +58,8 @@ test('ApiSchemas - Flight Search Validation', async (t) => {
       () => ApiSchemas.validateFlightSearch({
         origin: 'ALG',
         destination: 'DXB',
-        departureDate: '2026-12-10',
-        returnDate: '2026-12-01'
+        departureDate: futureRet,
+        returnDate: futureDep
       }),
       (err) => err instanceof ValidationError
     );
