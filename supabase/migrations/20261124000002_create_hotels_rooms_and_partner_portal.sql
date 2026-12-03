@@ -203,7 +203,8 @@ CREATE POLICY "pricing_rules_modify_owner_or_admin" ON public.room_pricing_rules
 -- Hotel Documents RLS
 ALTER TABLE public.hotel_documents ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS "documents_owner_or_admin" ON public.hotel_documents
+DROP POLICY IF EXISTS "documents_owner_or_admin" ON public.hotel_documents;
+CREATE POLICY "documents_owner_or_admin" ON public.hotel_documents
     FOR ALL
     USING (
         EXISTS (

@@ -10,6 +10,7 @@ import { createApp } from '../src/app.js';
 import { TravelGoDataStore, hashPassword } from '../src/services/data_store.js';
 import { EmailService } from '../src/services/email_service.js';
 import { PostgresStoreAdapter } from '../src/services/postgres_store.js';
+import { runMigrations, splitMigrationSql } from '../src/scripts/run_migrations.js';
 import { AccountStatus, UserRole } from '../src/middleware/auth.js';
 
 test('Email Delivery, Verification Links, Profile Sync & Admin User Management', async t => {
@@ -242,5 +243,21 @@ test('Email Delivery, Verification Links, Profile Sync & Admin User Management',
     await pgStore.deleteUserRecord('11111111-1111-4111-8111-111111111111');
     assert.equal(pgStore.findUserByEmail('pg.user@example.com'), null);
     assert.ok(executedQueries.some(q => q.sql.startsWith('DELETE FROM public.profiles')));
+  });
+
+  await t.test('runMigrations runs all SQL migration files sequentially and splits enum ADD VALUE', async () => {
+    const queries = [];
+    const mockPool = {
+      query: async sql => {
+        queries.push(sql);
+        return { rows: [] };
+      }
+    };
+    const silentLogger = { log: () => {} };
+    const result = await runMigrations({ pool: mockPool, logger: silentLogger });
+    assert.equal(result.appliedCount, 9);
+    // File 7 (20261130000001) has ADD VALUE 'super_admin', so splitMigrationSql splits it into 2 batches => 10 total queries
+    assert.equal(queries.length, 10);
+    assert.equal(splitMigrationSql('SELECT 1;').length, 1);
   });
 });

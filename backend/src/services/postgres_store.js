@@ -56,13 +56,19 @@ export class PostgresStoreAdapter {
   async ensureSchema() {
     if (!this.pool) return false;
     await this.pool.query(`
-      CREATE SCHEMA IF NOT EXISTS auth;
-      CREATE TABLE IF NOT EXISTS auth.users (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        email TEXT UNIQUE,
-        raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
-        created_at TIMESTAMPTZ DEFAULT now()
-      );
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'auth') THEN
+          CREATE SCHEMA auth;
+        END IF;
+        IF to_regclass('auth.users') IS NULL THEN
+          CREATE TABLE auth.users (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email TEXT UNIQUE,
+            raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ DEFAULT now()
+          );
+        END IF;
+      END $$;
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'user_role') THEN
           CREATE TYPE user_role AS ENUM ('user', 'partner', 'admin', 'super_admin');
