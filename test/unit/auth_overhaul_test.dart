@@ -6,6 +6,9 @@ import 'package:travelgo/core/services/storage_service.dart';
 import 'package:travelgo/features/authentication/data/datasources/auth_http_client.dart';
 import 'package:travelgo/features/authentication/data/repositories/auth_repository_impl.dart';
 import 'package:travelgo/features/authentication/domain/entities/user_entity.dart';
+import 'package:travelgo/features/bookings/data/booking_repository_impl.dart';
+import 'package:travelgo/features/bookings/domain/entities/booking_entity.dart';
+import 'package:travelgo/providers_layer/travel_provider.dart';
 
 String _buildUnsignedTestJwt(Map<String, dynamic> claims) {
   final h = base64Url.encode(utf8.encode(jsonEncode({'alg': 'HS256', 'typ': 'JWT'}))).replaceAll('=', '');
@@ -308,6 +311,53 @@ void main() {
       expect(admin.isAdmin, isTrue);
       expect(admin.canManageAdmins, isFalse);
       expect(admin.canAccessAdminPanel, isTrue);
+    });
+
+    test('BookingRepositoryImpl syncs direct booking with backend and marks isDemo false', () async {
+      final bookingRepo = BookingRepositoryImpl(
+        null,
+        'https://api.travelgo.test/api/v1',
+        (method, uri, body, headers) async {
+          if (uri.path.endsWith('/bookings') && method == 'POST') {
+            return AuthHttpResponse(
+              statusCode: 201,
+              body: jsonEncode({
+                'success': true,
+                'booking': {
+                  'id': 'bk_live_99',
+                  'bookingReference': 'TG-777111',
+                },
+              }),
+            );
+          }
+          return null;
+        },
+      );
+
+      expect(await bookingRepo.getUserBookings('usr_1'), isEmpty);
+
+      final created = await bookingRepo.createDirectBooking(
+        DirectBookingRequest(
+          userId: 'usr_1',
+          itemId: 'ht_1',
+          bookingType: BookingType.hotel,
+          itemName: 'Live Hotel Oran',
+          startDate: DateTime(2027, 6, 1),
+          basePriceUSD: 150.0,
+          taxesUSD: 15.0,
+          serviceFeeUSD: 1.0,
+          totalAmountUSD: 166.0,
+          passengerOrGuestName: 'Taher Guest',
+          contactEmail: 'taher@example.com',
+          contactPhone: '+213555112233',
+          paymentMethod: 'card',
+        ),
+      );
+
+      expect(created.bookingId, 'bk_live_99');
+      expect(created.bookingReference, 'TG-777111');
+      expect(created.status, BookingStatus.pending);
+      expect(created.document.isDemo, isFalse);
     });
   });
 }

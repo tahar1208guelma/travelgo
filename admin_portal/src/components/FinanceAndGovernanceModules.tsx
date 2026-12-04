@@ -474,10 +474,38 @@ export const GovernanceModules: React.FC<{
       <div className="grid-2">
         <div className="card">
           <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 10 }}>Customer Support & Complaints ({tickets.length})</h3>
+          {tickets.length === 0 && (
+            <div style={{ fontSize: 13, color: '#64748b' }}>No support or contact messages received yet.</div>
+          )}
           {tickets.map(t => (
-            <div key={t.id} style={{ padding: '10px 0', borderBottom: '1px solid #e2e8f0' }}>
-              <strong>{t.ticketNumber}: {t.subject}</strong>
-              <div style={{ fontSize: 12, color: '#64748b' }}>{t.customerEmail} • Priority: {t.priority} • <StatusBadge status={t.status} /></div>
+            <div key={t.id} style={{ padding: '12px 0', borderBottom: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong>{t.ticketNumber}: {t.subject}</strong>
+                <StatusBadge status={t.status} />
+              </div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                {t.customerName || 'Visitor'} ({t.customerEmail || 'no-email'})
+                {t.bookingReference ? ` • Ref: ${t.bookingReference}` : ''} • Priority: {t.priority}
+              </div>
+              {t.description && (
+                <p style={{ fontSize: 13, color: '#334155', margin: '6px 0 8px', whiteSpace: 'pre-wrap' }}>
+                  {t.description}
+                </p>
+              )}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={async () => {
+                    await apiRequest(`/admin/support/${t.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ status: t.status === 'resolved' ? 'open' : 'resolved' })
+                    });
+                    load();
+                  }}
+                >
+                  {t.status === 'resolved' ? 'Reopen Ticket' : 'Mark Resolved'}
+                </button>
+              </div>
             </div>
           ))}
         </div>

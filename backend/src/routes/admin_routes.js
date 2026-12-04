@@ -200,7 +200,9 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
   const hotelStatusMatch = pathname.match(/^\/api\/v1\/admin\/hotels\/([^/]+)\/status$/);
   if (hotelStatusMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
     requirePermission(AdminPermissions.MANAGE_HOTELS)(req, res, () => {
-      sendJson(res, 200, adminService.updateHotelStatus(req.user, hotelStatusMatch[1], req.body.status, req.body.notes));
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.updateHotelStatus(req.user, hotelStatusMatch[1], req.body.status, req.body.notes));
+      });
     });
     return true;
   }
@@ -224,7 +226,9 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
   const adminCancelMatch = pathname.match(/^\/api\/v1\/admin\/bookings\/([^/]+)\/cancel$/);
   if (adminCancelMatch && req.method === 'POST') {
     requirePermission(AdminPermissions.MANAGE_BOOKINGS)(req, res, () => {
-      sendJson(res, 200, adminService.cancelBookingAsAdmin(req.user, adminCancelMatch[1], req.body.waiveFee));
+      runAsync(res, sendJson, async () => {
+        sendJson(res, 200, await adminService.cancelBookingAsAdmin(req.user, adminCancelMatch[1], req.body.waiveFee));
+      });
     });
     return true;
   }
@@ -365,24 +369,26 @@ export function handleAdminRoutes({ req, res, pathname, query, store, adminServi
   const supportPatchMatch = pathname.match(/^\/api\/v1\/admin\/support\/([^/]+)$/);
   if (supportPatchMatch && req.method === 'PATCH') {
     requirePermission(AdminPermissions.MANAGE_SUPPORT)(req, res, () => {
-      const ticket = store.supportTickets.get(supportPatchMatch[1]);
-      if (!ticket) {
-        sendJson(res, 404, { error: 'NotFound', message: 'Support ticket not found.' });
-        return;
-      }
-      if (req.body.status) ticket.status = req.body.status;
-      if (req.body.resolutionNotes) ticket.resolutionNotes = req.body.resolutionNotes;
-      ticket.assignedAdminId = req.user.id;
-      ticket.updatedAt = new Date().toISOString();
-      store.save();
-      auditLogger.log({
-        action: 'SUPPORT_TICKET_UPDATED',
-        userId: req.user.id,
-        entityType: 'support_ticket',
-        entityId: ticket.id,
-        details: { status: ticket.status }
+      runAsync(res, sendJson, async () => {
+        const ticket = store.supportTickets.get(supportPatchMatch[1]);
+        if (!ticket) {
+          sendJson(res, 404, { error: 'NotFound', message: 'Support ticket not found.' });
+          return;
+        }
+        if (req.body.status) ticket.status = req.body.status;
+        if (req.body.resolutionNotes !== undefined) ticket.resolutionNotes = req.body.resolutionNotes;
+        ticket.assignedAdminId = req.user.id;
+        ticket.updatedAt = new Date().toISOString();
+        await store.syncSupportTicket(ticket);
+        auditLogger.log({
+          action: 'SUPPORT_TICKET_UPDATED',
+          userId: req.user.id,
+          entityType: 'support_ticket',
+          entityId: ticket.id,
+          details: { status: ticket.status }
+        });
+        sendJson(res, 200, { success: true, ticket });
       });
-      sendJson(res, 200, { success: true, ticket });
     });
     return true;
   }

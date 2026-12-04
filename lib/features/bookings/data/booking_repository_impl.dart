@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/errors/exceptions.dart';
 import '../../../../providers_layer/mock_travel_provider.dart';
 import '../../../../providers_layer/travel_provider.dart';
+import '../../authentication/data/datasources/auth_http_client.dart';
 import '../domain/entities/affiliate_click_entity.dart';
 import '../domain/repositories/booking_repository.dart';
 import '../models/booking_document.dart';
@@ -19,9 +22,20 @@ final bookingRepositoryProvider = Provider<BookingRepository>((ref) {
 
 class BookingRepositoryImpl implements BookingRepository {
   final TravelProvider? _travelProvider;
-  final List<Booking> _bookings = List.from(MockBookingData.defaultBookings);
+  final String _backendBaseUrl;
+  final AuthHttpTransport _httpTransport;
+  late final List<Booking> _bookings;
 
-  BookingRepositoryImpl([this._travelProvider]);
+  BookingRepositoryImpl([
+    this._travelProvider,
+    this._backendBaseUrl = const String.fromEnvironment('API_BASE_URL', defaultValue: ''),
+    AuthHttpTransport? httpTransport,
+  ]) : _httpTransport = httpTransport ?? defaultAuthHttpTransport {
+    _bookings = _hasBackend ? [] : List.from(MockBookingData.defaultBookings);
+  }
+
+  bool get _hasBackend => _backendBaseUrl.trim().isNotEmpty;
+  String get _cleanBaseUrl => _backendBaseUrl.trim().replaceAll(RegExp(r'/$'), '');
 
   String _generateReference(BookingType type) {
     final prefix = type == BookingType.flight
@@ -65,9 +79,59 @@ class BookingRepositoryImpl implements BookingRepository {
 
   @override
   Future<Booking> createDirectBooking(DirectBookingRequest request) async {
-    final reference = _generateReference(request.bookingType);
+    var reference = _generateReference(request.bookingType);
     final pnr = _generatePnr();
     final now = DateTime.now();
+    var bookingId = 'BK-${now.millisecondsSinceEpoch}';
+    var syncedFromBackend = false;
+
+    final resolvedProvider = request.bookingType == BookingType.flight
+        ? (request.itemSubtitle?.split('•').first.trim().isNotEmpty == true
+            ? request.itemSubtitle!.split('•').first.trim()
+            : 'TRAVELGO Flights Direct')
+        : (request.bookingType == BookingType.hotel
+            ? request.itemName
+            : 'TRAVELGO Vacations Package');
+
+    if (_hasBackend) {
+      final res = await _httpTransport(
+        'POST',
+        Uri.parse('$_cleanBaseUrl/bookings'),
+        {
+          'bookingType': request.bookingType == BookingType.flight ? 'flight' : 'hotel',
+          'provider': resolvedProvider,
+          'itemId': request.itemId,
+          'itemName': request.itemName,
+          'startDate': request.startDate.toIso8601String(),
+          if (request.endDate != null) 'endDate': request.endDate!.toIso8601String(),
+          'guestCount': request.passengers?.length ?? 1,
+          'contactDetails': {
+            'name': request.passengerOrGuestName,
+            'email': request.contactEmail,
+            'phone': request.contactPhone,
+          },
+          'basePriceUSD': request.basePriceUSD,
+          'taxesUSD': request.taxesUSD,
+          'serviceFeeUSD': request.serviceFeeUSD,
+          'totalAmountUSD': request.totalAmountUSD,
+        },
+        null,
+      );
+      if (res == null) {
+        throw NetworkException(message: 'Unable to reach TRAVEL GO booking gateway.');
+      }
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode < 200 || res.statusCode >= 300 || body['success'] != true) {
+        throw ServerException(
+          message: body['message']?.toString() ?? 'Booking creation rejected by server.',
+          statusCode: res.statusCode,
+        );
+      }
+      final serverBooking = Map<String, dynamic>.from(body['booking'] as Map);
+      bookingId = serverBooking['id']?.toString() ?? bookingId;
+      reference = serverBooking['bookingReference']?.toString() ?? reference;
+      syncedFromBackend = true;
+    }
 
     final passengers = request.passengers != null && request.passengers!.isNotEmpty
         ? request.passengers!
@@ -88,20 +152,14 @@ class BookingRepositoryImpl implements BookingRepository {
     );
 
     final newBooking = Booking(
-      bookingId: 'BK-${now.millisecondsSinceEpoch}',
+      bookingId: bookingId,
       bookingReference: reference,
       providerBookingReference: pnr,
       bookingType: request.bookingType,
-      status: BookingStatus.confirmed,
-      paymentStatus: PaymentStatus.paid,
+      status: syncedFromBackend ? BookingStatus.pending : BookingStatus.confirmed,
+      paymentStatus: syncedFromBackend ? PaymentStatus.pending : PaymentStatus.paid,
       customer: customer,
-      provider: request.bookingType == BookingType.flight
-          ? (request.itemSubtitle?.split('•').first.trim().isNotEmpty == true
-              ? request.itemSubtitle!.split('•').first.trim()
-              : 'TRAVELGO Flights Direct')
-          : (request.bookingType == BookingType.hotel
-              ? request.itemName
-              : 'TRAVELGO Vacations Package'),
+      provider: resolvedProvider,
       priceBreakdown: PriceBreakdown(
         basePrice: request.basePriceUSD,
         taxes: request.taxesUSD,
@@ -117,7 +175,7 @@ class BookingRepositoryImpl implements BookingRepository {
         bookingReference: reference,
         issuedAt: now,
         qrData: 'TRAVELGO:$reference:$pnr:${request.passengerOrGuestName}:${request.totalAmountUSD.toStringAsFixed(2)}',
-        isDemo: true,
+        isDemo: !syncedFromBackend,
       ),
       paymentMethod: request.paymentMethod,
       paymentTransactionId: 'TXN-${now.millisecondsSinceEpoch}',
@@ -136,7 +194,34 @@ class BookingRepositoryImpl implements BookingRepository {
     required String productType,
     required String productId,
     required String rawTargetUrl,
-  }) {
+  }) async {
+    if (_hasBackend) {
+      final trackingId = 'TRV-AFF-${DateTime.now().millisecondsSinceEpoch}';
+      try {
+        await _httpTransport(
+          'POST',
+          Uri.parse('$_cleanBaseUrl/affiliate/click'),
+          {
+            'provider': 'Affiliate Partner',
+            'productType': productType,
+            'productId': productId,
+            'targetUrl': rawTargetUrl,
+            'trackingId': trackingId,
+          },
+          null,
+        );
+      } catch (_) {}
+      return AffiliateClickEntity(
+        id: 'aff_${DateTime.now().millisecondsSinceEpoch}',
+        userId: userId,
+        provider: 'Affiliate Partner',
+        productType: productType,
+        productId: productId,
+        trackingId: trackingId,
+        targetUrl: rawTargetUrl,
+        clickedAt: DateTime.now(),
+      );
+    }
     if (_travelProvider != null) {
       return _travelProvider!.generateAffiliateLink(
         userId: userId,
@@ -145,17 +230,15 @@ class BookingRepositoryImpl implements BookingRepository {
         rawTargetUrl: rawTargetUrl,
       );
     }
-    return Future.value(
-      AffiliateClickEntity(
-        id: 'aff_${DateTime.now().millisecondsSinceEpoch}',
-        userId: userId,
-        provider: 'Affiliate Partner',
-        productType: productType,
-        productId: productId,
-        trackingId: 'TRV-AFF-${DateTime.now().millisecondsSinceEpoch}',
-        targetUrl: rawTargetUrl,
-        clickedAt: DateTime.now(),
-      ),
+    return AffiliateClickEntity(
+      id: 'aff_${DateTime.now().millisecondsSinceEpoch}',
+      userId: userId,
+      provider: 'Affiliate Partner',
+      productType: productType,
+      productId: productId,
+      trackingId: 'TRV-AFF-${DateTime.now().millisecondsSinceEpoch}',
+      targetUrl: rawTargetUrl,
+      clickedAt: DateTime.now(),
     );
   }
 

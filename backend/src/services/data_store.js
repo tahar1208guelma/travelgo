@@ -62,10 +62,12 @@ export class TravelGoDataStore {
   _seedInitialData() {
     const now = Date.now();
     const iso = (offsetDays = 0) => new Date(now - offsetDays * 86400000).toISOString();
+    const shouldSeedDemoFixtures = !config.isProduction && process.env.SEED_DEMO_DATA !== 'false';
 
-    // Seed standard sample users (non-privileged customer, verified hotel owner, unverified customer)
-    // Note: No hardcoded default admin password in client/codebase; Super Admin is bootstrapped via CLI or env!
-    const seedUsers = [
+    // Seed sample users ONLY in non-production dev/test mode.
+    // Production starts strictly with zero fake customers/partners and uses live DB + SUPER_ADMIN env bootstrap.
+    const seedUsers = shouldSeedDemoFixtures
+      ? [
       {
         id: 'usr_customer_001',
         name: 'Sarah Connor',
@@ -146,7 +148,8 @@ export class TravelGoDataStore {
         updatedAt: iso(1),
         lastLoginAt: null
       }
-    ];
+    ]
+      : [];
 
     // If SUPER_ADMIN_EMAIL & SUPER_ADMIN_PASSWORD are supplied via env, bootstrap automatically
     if (process.env.SUPER_ADMIN_EMAIL && process.env.SUPER_ADMIN_PASSWORD) {
@@ -174,197 +177,199 @@ export class TravelGoDataStore {
       this.users.set(u.id, u);
     }
 
-    // Seed Partner & External Hotels
-    const seedHotels = [
-      {
-        id: 'ht_direct_001',
-        inventorySource: 'direct_partner',
-        ownerId: 'usr_partner_001',
-        ownerName: 'Karim Mansouri',
-        name: 'Royal Palace Algiers Resort & Spa',
-        city: 'Algiers',
-        country: 'Algeria',
-        starRating: 5,
-        status: 'approved',
-        roomTypesCount: 14,
-        baseRateUSD: 185.0,
-        commissionRate: 0.12,
-        totalBookings: 24,
-        createdAt: iso(18)
-      },
-      {
-        id: 'ht_direct_002',
-        inventorySource: 'direct_partner',
-        ownerId: 'usr_partner_001',
-        ownerName: 'Karim Mansouri',
-        name: 'Mediterranean Pearl Oran',
-        city: 'Oran',
-        country: 'Algeria',
-        starRating: 4,
-        status: 'pending_approval',
-        roomTypesCount: 8,
-        baseRateUSD: 120.0,
-        commissionRate: 0.12,
-        totalBookings: 0,
-        createdAt: iso(2)
-      },
-      {
-        id: 'ht_ext_001',
-        inventorySource: 'external_provider',
-        providerName: 'Travelpayouts / Hotellook',
-        name: 'Atlantis The Palm Dubai',
-        city: 'Dubai',
-        country: 'UAE',
-        starRating: 5,
-        status: 'active_feed',
-        roomTypesCount: 40,
-        baseRateUSD: 420.0,
-        commissionRate: 0.0,
-        totalBookings: 12,
-        createdAt: iso(60)
+    if (shouldSeedDemoFixtures) {
+      // Seed Partner & External Hotels (dev/test only)
+      const seedHotels = [
+        {
+          id: 'ht_direct_001',
+          inventorySource: 'direct_partner',
+          ownerId: 'usr_partner_001',
+          ownerName: 'Karim Mansouri',
+          name: 'Royal Palace Algiers Resort & Spa',
+          city: 'Algiers',
+          country: 'Algeria',
+          starRating: 5,
+          status: 'approved',
+          roomTypesCount: 14,
+          baseRateUSD: 185.0,
+          commissionRate: 0.12,
+          totalBookings: 24,
+          createdAt: iso(18)
+        },
+        {
+          id: 'ht_direct_002',
+          inventorySource: 'direct_partner',
+          ownerId: 'usr_partner_001',
+          ownerName: 'Karim Mansouri',
+          name: 'Mediterranean Pearl Oran',
+          city: 'Oran',
+          country: 'Algeria',
+          starRating: 4,
+          status: 'pending_approval',
+          roomTypesCount: 8,
+          baseRateUSD: 120.0,
+          commissionRate: 0.12,
+          totalBookings: 0,
+          createdAt: iso(2)
+        },
+        {
+          id: 'ht_ext_001',
+          inventorySource: 'external_provider',
+          providerName: 'Travelpayouts / Hotellook',
+          name: 'Atlantis The Palm Dubai',
+          city: 'Dubai',
+          country: 'UAE',
+          starRating: 5,
+          status: 'active_feed',
+          roomTypesCount: 40,
+          baseRateUSD: 420.0,
+          commissionRate: 0.0,
+          totalBookings: 12,
+          createdAt: iso(60)
+        }
+      ];
+      for (const h of seedHotels) {
+        this.hotels.set(h.id, h);
       }
-    ];
-    for (const h of seedHotels) {
-      this.hotels.set(h.id, h);
+
+      // Seed Bookings & Payments matching deterministic $1.00 USD fee / 12% partner / $0.00 affiliate
+      const seedBookings = [
+        {
+          id: 'bk_seed_1001',
+          bookingReference: 'TG-849201',
+          userId: 'usr_customer_001',
+          bookingType: 'flight',
+          provider: 'Amadeus GDS',
+          channel: 'direct',
+          itemId: 'fl_ah_1002',
+          itemName: 'Air Algerie AH1002 (ALG -> CDG)',
+          startDate: new Date(now + 10 * 86400000).toISOString(),
+          contactDetails: { name: 'Sarah Connor', email: 'traveler@travelgo.com', phone: '+213555123456' },
+          basePriceUSD: 280.00,
+          taxesUSD: 45.00,
+          serviceFeeUSD: 1.00,
+          totalAmountUSD: 326.00,
+          financialBreakdown: {
+            baseFare: 280.00,
+            taxes: 45.00,
+            serviceFee: 1.00,
+            totalAmount: 326.00,
+            platformCommission: 1.00
+          },
+          status: 'confirmed',
+          paymentStatus: 'paid',
+          createdAt: iso(5)
+        },
+        {
+          id: 'bk_seed_1002',
+          bookingReference: 'TG-849205',
+          userId: 'usr_google_001',
+          bookingType: 'hotel',
+          provider: 'Partner Direct',
+          channel: 'direct',
+          itemId: 'ht_direct_001',
+          itemName: 'Royal Palace Algiers Resort & Spa (3 Nights)',
+          startDate: new Date(now + 14 * 86400000).toISOString(),
+          contactDetails: { name: 'Amira Benali', email: 'amira.benali@gmail.com', phone: '+213661223344' },
+          basePriceUSD: 555.00,
+          taxesUSD: 27.75,
+          serviceFeeUSD: 1.00,
+          totalAmountUSD: 583.75,
+          financialBreakdown: {
+            baseFare: 555.00,
+            taxes: 27.75,
+            serviceFee: 1.00,
+            totalAmount: 583.75,
+            partnerCommission: 66.60,
+            netPartnerPayout: 488.40,
+            platformCommission: 67.60
+          },
+          status: 'confirmed',
+          paymentStatus: 'paid',
+          createdAt: iso(3)
+        },
+        {
+          id: 'bk_seed_1003',
+          bookingReference: 'TG-849210',
+          userId: 'usr_customer_001',
+          bookingType: 'flight',
+          provider: 'Duffel',
+          channel: 'direct',
+          itemId: 'fl_ek_758',
+          itemName: 'Emirates EK758 (ALG -> DXB)',
+          startDate: new Date(now + 20 * 86400000).toISOString(),
+          contactDetails: { name: 'Sarah Connor', email: 'traveler@travelgo.com', phone: '+213555123456' },
+          basePriceUSD: 620.00,
+          taxesUSD: 85.00,
+          serviceFeeUSD: 1.00,
+          totalAmountUSD: 706.00,
+          financialBreakdown: {
+            baseFare: 620.00,
+            taxes: 85.00,
+            serviceFee: 1.00,
+            totalAmount: 706.00,
+            platformCommission: 1.00
+          },
+          status: 'pending',
+          paymentStatus: 'pending',
+          createdAt: iso(1)
+        }
+      ];
+
+      for (const b of seedBookings) {
+        this.bookings.set(b.id, b);
+      }
+
+      this.payments = [
+        {
+          id: 'pay_1001',
+          bookingId: 'bk_seed_1001',
+          bookingReference: 'TG-849201',
+          userId: 'usr_customer_001',
+          customerEmail: 'traveler@travelgo.com',
+          provider: 'Stripe',
+          amountUSD: 326.00,
+          platformFeeUSD: 1.00,
+          commissionUSD: 1.00,
+          status: 'succeeded',
+          createdAt: iso(5)
+        },
+        {
+          id: 'pay_1002',
+          bookingId: 'bk_seed_1002',
+          bookingReference: 'TG-849205',
+          userId: 'usr_google_001',
+          customerEmail: 'amira.benali@gmail.com',
+          provider: 'CIB Algeria',
+          amountUSD: 583.75,
+          platformFeeUSD: 1.00,
+          commissionUSD: 67.60,
+          status: 'succeeded',
+          createdAt: iso(3)
+        },
+        {
+          id: 'pay_1003',
+          bookingId: 'bk_seed_1003',
+          bookingReference: 'TG-849210',
+          userId: 'usr_customer_001',
+          customerEmail: 'traveler@travelgo.com',
+          provider: 'Stripe',
+          amountUSD: 706.00,
+          platformFeeUSD: 1.00,
+          commissionUSD: 0.00,
+          status: 'pending',
+          createdAt: iso(1)
+        }
+      ];
+
+      // Seed Flight Search Logs
+      this.flightSearchLogs = [
+        { id: 'fsl_1', origin: 'ALG', destination: 'CDG', provider: 'Amadeus GDS', resultsCount: 18, responseMs: 310, status: 'success', timestamp: iso(0) },
+        { id: 'fsl_2', origin: 'ALG', destination: 'DXB', provider: 'Duffel', resultsCount: 12, responseMs: 420, status: 'success', timestamp: iso(0) },
+        { id: 'fsl_3', origin: 'ORN', destination: 'IST', provider: 'Travelpayouts', resultsCount: 9, responseMs: 285, status: 'success', timestamp: iso(1) },
+        { id: 'fsl_4', origin: 'ALG', destination: 'JFK', provider: 'Amadeus GDS', resultsCount: 0, responseMs: 2100, status: 'failed', error: 'Upstream credential not configured in sandbox', timestamp: iso(1) }
+      ];
     }
-
-    // Seed Bookings & Payments matching deterministic $1.00 USD fee / 12% partner / $0.00 affiliate
-    const seedBookings = [
-      {
-        id: 'bk_seed_1001',
-        bookingReference: 'TG-849201',
-        userId: 'usr_customer_001',
-        bookingType: 'flight',
-        provider: 'Amadeus GDS',
-        channel: 'direct',
-        itemId: 'fl_ah_1002',
-        itemName: 'Air Algerie AH1002 (ALG -> CDG)',
-        startDate: new Date(now + 10 * 86400000).toISOString(),
-        contactDetails: { name: 'Sarah Connor', email: 'traveler@travelgo.com', phone: '+213555123456' },
-        basePriceUSD: 280.00,
-        taxesUSD: 45.00,
-        serviceFeeUSD: 1.00,
-        totalAmountUSD: 326.00,
-        financialBreakdown: {
-          baseFare: 280.00,
-          taxes: 45.00,
-          serviceFee: 1.00,
-          totalAmount: 326.00,
-          platformCommission: 1.00
-        },
-        status: 'confirmed',
-        paymentStatus: 'paid',
-        createdAt: iso(5)
-      },
-      {
-        id: 'bk_seed_1002',
-        bookingReference: 'TG-849205',
-        userId: 'usr_google_001',
-        bookingType: 'hotel',
-        provider: 'Partner Direct',
-        channel: 'direct',
-        itemId: 'ht_direct_001',
-        itemName: 'Royal Palace Algiers Resort & Spa (3 Nights)',
-        startDate: new Date(now + 14 * 86400000).toISOString(),
-        contactDetails: { name: 'Amira Benali', email: 'amira.benali@gmail.com', phone: '+213661223344' },
-        basePriceUSD: 555.00,
-        taxesUSD: 27.75,
-        serviceFeeUSD: 1.00,
-        totalAmountUSD: 583.75,
-        financialBreakdown: {
-          baseFare: 555.00,
-          taxes: 27.75,
-          serviceFee: 1.00,
-          totalAmount: 583.75,
-          partnerCommission: 66.60,
-          netPartnerPayout: 488.40,
-          platformCommission: 67.60
-        },
-        status: 'confirmed',
-        paymentStatus: 'paid',
-        createdAt: iso(3)
-      },
-      {
-        id: 'bk_seed_1003',
-        bookingReference: 'TG-849210',
-        userId: 'usr_customer_001',
-        bookingType: 'flight',
-        provider: 'Duffel',
-        channel: 'direct',
-        itemId: 'fl_ek_758',
-        itemName: 'Emirates EK758 (ALG -> DXB)',
-        startDate: new Date(now + 20 * 86400000).toISOString(),
-        contactDetails: { name: 'Sarah Connor', email: 'traveler@travelgo.com', phone: '+213555123456' },
-        basePriceUSD: 620.00,
-        taxesUSD: 85.00,
-        serviceFeeUSD: 1.00,
-        totalAmountUSD: 706.00,
-        financialBreakdown: {
-          baseFare: 620.00,
-          taxes: 85.00,
-          serviceFee: 1.00,
-          totalAmount: 706.00,
-          platformCommission: 1.00
-        },
-        status: 'pending',
-        paymentStatus: 'pending',
-        createdAt: iso(1)
-      }
-    ];
-
-    for (const b of seedBookings) {
-      this.bookings.set(b.id, b);
-    }
-
-    this.payments = [
-      {
-        id: 'pay_1001',
-        bookingId: 'bk_seed_1001',
-        bookingReference: 'TG-849201',
-        userId: 'usr_customer_001',
-        customerEmail: 'traveler@travelgo.com',
-        provider: 'Stripe',
-        amountUSD: 326.00,
-        platformFeeUSD: 1.00,
-        commissionUSD: 1.00,
-        status: 'succeeded',
-        createdAt: iso(5)
-      },
-      {
-        id: 'pay_1002',
-        bookingId: 'bk_seed_1002',
-        bookingReference: 'TG-849205',
-        userId: 'usr_google_001',
-        customerEmail: 'amira.benali@gmail.com',
-        provider: 'CIB Algeria',
-        amountUSD: 583.75,
-        platformFeeUSD: 1.00,
-        commissionUSD: 67.60,
-        status: 'succeeded',
-        createdAt: iso(3)
-      },
-      {
-        id: 'pay_1003',
-        bookingId: 'bk_seed_1003',
-        bookingReference: 'TG-849210',
-        userId: 'usr_customer_001',
-        customerEmail: 'traveler@travelgo.com',
-        provider: 'Stripe',
-        amountUSD: 706.00,
-        platformFeeUSD: 1.00,
-        commissionUSD: 0.00,
-        status: 'pending',
-        createdAt: iso(1)
-      }
-    ];
-
-    // Seed Flight Search Logs
-    this.flightSearchLogs = [
-      { id: 'fsl_1', origin: 'ALG', destination: 'CDG', provider: 'Amadeus GDS', resultsCount: 18, responseMs: 310, status: 'success', timestamp: iso(0) },
-      { id: 'fsl_2', origin: 'ALG', destination: 'DXB', provider: 'Duffel', resultsCount: 12, responseMs: 420, status: 'success', timestamp: iso(0) },
-      { id: 'fsl_3', origin: 'ORN', destination: 'IST', provider: 'Travelpayouts', resultsCount: 9, responseMs: 285, status: 'success', timestamp: iso(1) },
-      { id: 'fsl_4', origin: 'ALG', destination: 'JFK', provider: 'Amadeus GDS', resultsCount: 0, responseMs: 2100, status: 'failed', error: 'Upstream credential not configured in sandbox', timestamp: iso(1) }
-    ];
 
     // Seed API Providers Status (NEVER expose secret keys)
     const seedProviders = [
@@ -451,22 +456,7 @@ export class TravelGoDataStore {
       this.providers.set(p.id, p);
     }
 
-    // Seed Management Center entities (Phased Modules)
-    this.supportTickets.set('tkt_101', {
-      id: 'tkt_101',
-      ticketNumber: 'SUP-2026-101',
-      userId: 'usr_customer_001',
-      customerEmail: 'traveler@travelgo.com',
-      bookingReference: 'TG-849201',
-      category: 'flight_change',
-      priority: 'high',
-      status: 'open',
-      subject: 'Seat selection inquiry for Air Algerie AH1002',
-      description: 'Customer requested window seat assignment for outbound Paris leg.',
-      createdAt: iso(2),
-      updatedAt: iso(2)
-    });
-
+    // Seed Management Center remote operational configs (always enabled)
     this.remoteConfigs.set('enable_ai_travel_assistant', {
       key: 'enable_ai_travel_assistant',
       value: true,
@@ -495,40 +485,58 @@ export class TravelGoDataStore {
       updatedAt: iso(10)
     });
 
-    this.coupons.set('TRAVELGO30', {
-      id: 'cpn_001',
-      code: 'TRAVELGO30',
-      discountType: 'percentage',
-      discountValue: 10,
-      maxUses: 500,
-      currentUses: 42,
-      minSpendUSD: 150,
-      isActive: true,
-      expiresAt: new Date(now + 60 * 86400000).toISOString(),
-      createdAt: iso(15)
-    });
+    if (shouldSeedDemoFixtures) {
+      this.supportTickets.set('tkt_101', {
+        id: 'tkt_101',
+        ticketNumber: 'SUP-2026-101',
+        userId: 'usr_customer_001',
+        customerName: 'Sarah Connor',
+        customerEmail: 'traveler@travelgo.com',
+        bookingReference: 'TG-849201',
+        category: 'flight_change',
+        priority: 'high',
+        status: 'open',
+        subject: 'Seat selection inquiry for Air Algerie AH1002',
+        description: 'Customer requested window seat assignment for outbound Paris leg.',
+        createdAt: iso(2),
+        updatedAt: iso(2)
+      });
 
-    this.announcements.push({
-      id: 'ann_001',
-      title: 'Winter Travel Season & Direct Partner Rates Live',
-      body: 'Verified Algerian and Mediterranean hotel partners are now active with $1.00 transparent platform fee.',
-      targetAudience: 'all',
-      severity: 'info',
-      isPublished: true,
-      publishedAt: iso(5),
-      createdAt: iso(5)
-    });
+      this.coupons.set('TRAVELGO30', {
+        id: 'cpn_001',
+        code: 'TRAVELGO30',
+        discountType: 'percentage',
+        discountValue: 10,
+        maxUses: 500,
+        currentUses: 42,
+        minSpendUSD: 150,
+        isActive: true,
+        expiresAt: new Date(now + 60 * 86400000).toISOString(),
+        createdAt: iso(15)
+      });
 
-    this.fraudAlerts.push({
-      id: 'frd_001',
-      userId: 'usr_unverified_001',
-      userEmail: 'lucas.moreau@example.com',
-      ruleTriggered: 'REPEATED_UNVERIFIED_LOGIN_ATTEMPT',
-      riskScore: 45,
-      status: 'open',
-      details: { attempts: 3, ip: '192.0.2.44' },
-      createdAt: iso(0)
-    });
+      this.announcements.push({
+        id: 'ann_001',
+        title: 'Winter Travel Season & Direct Partner Rates Live',
+        body: 'Verified Algerian and Mediterranean hotel partners are now active with $1.00 transparent platform fee.',
+        targetAudience: 'all',
+        severity: 'info',
+        isPublished: true,
+        publishedAt: iso(5),
+        createdAt: iso(5)
+      });
+
+      this.fraudAlerts.push({
+        id: 'frd_001',
+        userId: 'usr_unverified_001',
+        userEmail: 'lucas.moreau@example.com',
+        ruleTriggered: 'REPEATED_UNVERIFIED_LOGIN_ATTEMPT',
+        riskScore: 45,
+        status: 'open',
+        details: { attempts: 3, ip: '192.0.2.44' },
+        createdAt: iso(0)
+      });
+    }
   }
 
   _loadFromDisk() {
@@ -578,6 +586,27 @@ export class TravelGoDataStore {
     this.save();
     if (this.postgresAdapter?.isEnabled && user) {
       await this.postgresAdapter.upsertUser(user);
+    }
+  }
+
+  async syncHotel(hotel) {
+    this.save();
+    if (this.postgresAdapter?.isEnabled && hotel) {
+      await this.postgresAdapter.upsertHotel(hotel);
+    }
+  }
+
+  async syncBooking(booking) {
+    this.save();
+    if (this.postgresAdapter?.isEnabled && booking) {
+      await this.postgresAdapter.upsertBooking(booking);
+    }
+  }
+
+  async syncSupportTicket(ticket) {
+    this.save();
+    if (this.postgresAdapter?.isEnabled && ticket) {
+      await this.postgresAdapter.upsertSupportTicket(ticket);
     }
   }
 

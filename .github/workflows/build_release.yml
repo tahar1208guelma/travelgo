@@ -15,6 +15,9 @@ on:
       - 'feature/**'
   workflow_dispatch:
 
+env:
+  API_BASE_URL: ${{ vars.API_BASE_URL || 'https://travelgo-backend-gateway.onrender.com/api/v1' }}
+
 jobs:
   # ==========================================
   # 1. BUILD ANDROID APK & APP BUNDLE
@@ -47,15 +50,15 @@ jobs:
         run: flutter pub get
 
       - name: Run Tests
-        run: flutter test || true
+        run: flutter test
 
       - name: Build Android APK (Release)
         run: |
           set -o pipefail
-          flutter build apk --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_apk.log || {
+          flutter build apk --release --dart-define=API_BASE_URL="${API_BASE_URL}" --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_apk.log || {
             echo "First APK build attempt failed. Retrying in 10 seconds..."
             sleep 10
-            flutter build apk --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_apk.log
+            flutter build apk --release --dart-define=API_BASE_URL="${API_BASE_URL}" --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_apk.log
           } || {
             ERR=$(grep -B 3 -A 15 -m 1 "FAILURE: Build failed" build_apk.log | tr '\r\n' ' ')
             if [ -z "$ERR" ]; then
@@ -79,10 +82,10 @@ jobs:
       - name: Build Android App Bundle (Release)
         run: |
           set -o pipefail
-          flutter build appbundle --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_aab.log || {
+          flutter build appbundle --release --dart-define=API_BASE_URL="${API_BASE_URL}" --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_aab.log || {
             echo "First AAB build attempt failed. Retrying in 10 seconds..."
             sleep 10
-            flutter build appbundle --release --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_aab.log
+            flutter build appbundle --release --dart-define=API_BASE_URL="${API_BASE_URL}" --verbose --no-tree-shake-icons --android-skip-build-dependency-validation 2>&1 | tee build_aab.log
           } || {
             ERR=$(grep -B 3 -A 15 -m 1 "FAILURE: Build failed" build_aab.log | tr '\r\n' ' ')
             if [ -z "$ERR" ]; then
@@ -133,7 +136,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows Application (Release)
-        run: flutter build windows --release --no-tree-shake-icons
+        run: flutter build windows --release --dart-define=API_BASE_URL="$env:API_BASE_URL" --no-tree-shake-icons
 
       - name: Archive Windows Application
         run: |
@@ -170,7 +173,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Web Application
-        run: flutter build web --release --no-tree-shake-icons
+        run: flutter build web --release --dart-define=API_BASE_URL="${API_BASE_URL}" --no-tree-shake-icons
 
       - name: Archive Web Static Bundle
         run: |
@@ -204,10 +207,10 @@ jobs:
         run: flutter pub get
 
       - name: Run Tests
-        run: flutter test || true
+        run: flutter test
 
       - name: Build iOS Application
-        run: flutter build ios --release --no-codesign --no-tree-shake-icons
+        run: flutter build ios --release --no-codesign --dart-define=API_BASE_URL="${API_BASE_URL}" --no-tree-shake-icons
 
       - name: Package iOS App & IPA
         run: |
@@ -250,7 +253,7 @@ jobs:
         run: flutter pub get
 
       - name: Build macOS Release
-        run: flutter build macos --release --no-tree-shake-icons
+        run: flutter build macos --release --dart-define=API_BASE_URL="${API_BASE_URL}" --no-tree-shake-icons
 
       - name: Archive macOS Application
         run: |

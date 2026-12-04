@@ -17,6 +17,7 @@ import '../../../hotel_partner/presentation/screens/hotel_partner_dashboard_scre
 import '../../../hotel_partner/presentation/screens/hotel_registration_wizard_screen.dart';
 import 'package:travelgo/features/settings/presentation/screens/settings_screen.dart';
 import 'edit_profile_screen.dart';
+import 'support_contact_screen.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -348,7 +349,11 @@ class ProfileScreen extends ConsumerWidget {
                     leading: const Icon(Icons.help_outline_rounded),
                     title: Text(context.tr('profile_help_support')),
                     trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                    onTap: () {},
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SupportContactScreen()),
+                      );
+                    },
                   ),
                 ],
               ),

@@ -6,13 +6,38 @@
 
 import { config } from '../config/environment.js';
 
+function isConfiguredSecret(val) {
+  return Boolean(val && typeof val === 'string' && !val.includes('your_') && !val.includes('mock'));
+}
+
 export class ZeroSecretProxyService {
   /**
-   * Proxies Flight Search queries to external providers (Amadeus / Duffel / Sandbox)
-   * Client only communicates with TravelGo Gateway; secrets are injected server-side.
+   * Proxies Flight Search queries to external providers (Amadeus / Duffel / Travelpayouts).
+   * In production without live GDS keys, returns an empty verified set with explicit status
+   * rather than inventing synthetic flights.
    */
   static async searchFlights(validatedParams) {
     const { origin, destination, departureDate, returnDate, adults, cabinClass } = validatedParams;
+    const isTestEnv = process.env.NODE_ENV === 'test';
+    const hasFlightProvider =
+      (isConfiguredSecret(config.providers.amadeus.clientId) && isConfiguredSecret(config.providers.amadeus.clientSecret)) ||
+      isConfiguredSecret(config.providers.duffel.accessToken) ||
+      isConfiguredSecret(process.env.TRAVELPAYOUTS_API_TOKEN);
+
+    if (config.isProduction && !isTestEnv && !hasFlightProvider) {
+      return {
+        success: true,
+        query: { origin, destination, departureDate, returnDate, adults, cabinClass },
+        totalResults: 0,
+        offers: [],
+        providerStatus: 'not_configured',
+        message: 'Live flight GDS API credentials (Amadeus / Duffel / Travelpayouts) are not configured on backend yet.',
+        gatewaySecurity: {
+          zeroClientSecretsVerified: true,
+          credentialsInjectedServerSide: true
+        }
+      };
+    }
 
     // In local sandbox / testing mode, generate deterministic verified flight results
     // without leaking any third-party credentials.
@@ -64,12 +89,58 @@ export class ZeroSecretProxyService {
   }
 
   /**
-   * Proxies Hotel Search queries to external providers (Booking.com / Expedia / Partner Direct)
+   * Queries verified Direct Partner Hotels stored in PostgreSQL / DataStore
+   * plus external hotel aggregator feeds when configured.
    */
-  static async searchHotels(validatedParams) {
+  static async searchHotels(validatedParams, store = null) {
     const { destination, checkInDate, checkOutDate, guests, rooms } = validatedParams;
+    const isTestEnv = process.env.NODE_ENV === 'test';
+    const queryLower = String(destination || '').trim().toLowerCase();
 
-    const hotels = [
+    const approvedDirectHotels = store
+      ? Array.from(store.hotels.values())
+          .filter(
+            h =>
+              h.inventorySource === 'direct_partner' &&
+              h.status === 'approved' &&
+              (!queryLower ||
+                (h.city || '').toLowerCase().includes(queryLower) ||
+                (h.country || '').toLowerCase().includes(queryLower) ||
+                (h.name || '').toLowerCase().includes(queryLower))
+          )
+          .map(h => ({
+            id: h.id,
+            inventorySource: 'direct_partner',
+            name: h.name,
+            city: h.city,
+            country: h.country,
+            starRating: Number(h.starRating || 4.0),
+            basePricePerNightUSD: Number(h.baseRateUSD || 100),
+            taxesUSD: Number(((Number(h.baseRateUSD || 100)) * 0.05).toFixed(2)),
+            serviceFeeUSD: config.commission.standardDirectFeeUSD,
+            currency: 'USD',
+            amenities: Array.isArray(h.amenities) && h.amenities.length ? h.amenities : ['Free WiFi'],
+            imageUrl:
+              (Array.isArray(h.imageUrls) && h.imageUrls[0]) ||
+              h.imageUrl ||
+              'https://images.unsplash.com/photo-1566073771259-6a8506099945'
+          }))
+      : [];
+
+    if (config.isProduction && !isTestEnv) {
+      return {
+        success: true,
+        query: { destination, checkInDate, checkOutDate, guests, rooms },
+        totalResults: approvedDirectHotels.length,
+        hotels: approvedDirectHotels,
+        gatewaySecurity: {
+          zeroClientSecretsVerified: true,
+          credentialsInjectedServerSide: true
+        }
+      };
+    }
+
+    const sandboxHotels = [
       {
         id: `ht_${destination.toLowerCase().replace(/\s+/g, '_')}_001`,
         name: `The Grand Luxury Hotel & Suites ${destination}`,
@@ -97,6 +168,8 @@ export class ZeroSecretProxyService {
         imageUrl: 'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b'
       }
     ];
+
+    const hotels = [...approvedDirectHotels, ...sandboxHotels];
 
     return {
       success: true,

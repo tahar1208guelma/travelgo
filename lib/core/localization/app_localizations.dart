@@ -151,6 +151,17 @@ class AppLocalizations {
     'auth_offline_sandbox_code_notice': 'Offline Sandbox Mode (no backend URL set) — Verification code',
     'auth_otp_code': 'Verification Code',
     'auth_otp_hint': 'Enter 6-digit code',
+    'profile_help_support': 'Help & Support',
+    'profile_support_subtitle': 'Send a message directly to TRAVEL GO support.',
+    'profile_support_name': 'Full Name',
+    'profile_support_booking_ref': 'Booking Reference (Optional)',
+    'profile_support_subject': 'Subject',
+    'profile_support_message': 'Message',
+    'profile_support_send_btn': 'Send Support Message',
+    'profile_support_sent_ok': 'Support message received! Ticket reference:',
+    'profile_support_send_failed': 'Unable to send message right now. Please try again.',
+    'profile_support_no_backend': 'Support gateway URL is not configured in this sandbox build.',
+    'profile_support_required': 'This field is required.',
   };
 
   static const Map<String, String> _fallbackFr = {

@@ -645,7 +645,7 @@ export class AdminDataService {
     };
   }
 
-  updateHotelStatus(actor, hotelId, status, notes = '') {
+  async updateHotelStatus(actor, hotelId, status, notes = '') {
     if (!['approved', 'rejected', 'suspended', 'pending_approval'].includes(status)) {
       throw new AuthError(400, 'INVALID_HOTEL_STATUS', 'Invalid hotel status.');
     }
@@ -663,7 +663,7 @@ export class AdminDataService {
     hotel.status = status;
     hotel.reviewNotes = notes;
     hotel.updatedAt = new Date().toISOString();
-    this.store.save();
+    await this.store.syncHotel(hotel);
 
     auditLogger.log({
       action: 'ADMIN_HOTEL_STATUS_UPDATED',
@@ -718,7 +718,7 @@ export class AdminDataService {
     return { success: true, count: bookings.length, bookings };
   }
 
-  cancelBookingAsAdmin(actor, bookingId, waiveFee = false) {
+  async cancelBookingAsAdmin(actor, bookingId, waiveFee = false) {
     const booking = this.store.bookings.get(bookingId);
     if (!booking) {
       throw new AuthError(404, 'BOOKING_NOT_FOUND', 'Booking not found.');
@@ -753,7 +753,7 @@ export class AdminDataService {
       status: 'refunded',
       createdAt: new Date().toISOString()
     });
-    this.store.save();
+    await this.store.syncBooking(booking);
 
     auditLogger.log({
       action: 'ADMIN_BOOKING_CANCELLED',

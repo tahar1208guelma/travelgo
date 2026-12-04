@@ -7,6 +7,7 @@
 
 import http from 'node:http';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { config } from './config/environment.js';
 import { ApiSchemas, ValidationError } from './schemas/api_schemas.js';
 import { rateLimiters } from './middleware/rate_limiter.js';
@@ -14,6 +15,7 @@ import { registerUserLookup, requireAuth, signJwt, UserRole } from './middleware
 import { auditLogger } from './middleware/audit_logger.js';
 import { CommissionCalculator } from './services/commission_calculator.js';
 import { ZeroSecretProxyService } from './services/zero_secret_proxy.js';
+import { PaymentService } from './services/payment_service.js';
 import { TravelGoDataStore } from './services/data_store.js';
 import { AuthError, AuthService } from './services/auth_service.js';
 import { AdminDataService } from './services/admin_data_service.js';
@@ -157,7 +159,102 @@ export function createApp(options = {}) {
           emailDeliveryConfigured: emailService.isConfigured,
           googleOAuthConfigured: Boolean(config.oauth.googleClientId),
           appleOAuthConfigured: Boolean(config.oauth.appleClientId),
+          paymentsConfigured: PaymentService.getConfiguredGateways(),
+          contactEmail: process.env.CONTACT_EMAIL || process.env.SUPER_ADMIN_EMAIL || 'support@travelgo.app',
           announcements: store.announcements.filter(a => a.isPublished)
+        });
+        return;
+      }
+
+      // 2b. Public Contact & Support Ticket Submission (Website & Mobile App)
+      if (pathname === '/api/v1/public/support' && req.method === 'POST') {
+        if (!isTestEnv) {
+          const authCheck = rateLimiters.auth.check(clientKey);
+          if (!authCheck.allowed) {
+            sendJson(res, 429, {
+              error: 'RATE_LIMITED',
+              message: 'Too many contact requests. Please wait a moment and try again.'
+            });
+            return;
+          }
+        }
+        const name = String(req.body.name || '').trim();
+        const email = String(req.body.email || '').trim().toLowerCase();
+        const subject = String(req.body.subject || '').trim();
+        const message = String(req.body.message || req.body.description || '').trim();
+        const category = String(req.body.category || 'contact').trim();
+        const bookingReference = String(req.body.bookingReference || '').trim();
+
+        if (name.length < 2) {
+          sendJson(res, 400, { error: 'INVALID_NAME', message: 'Name must be at least 2 characters.' });
+          return;
+        }
+        if (!email || !email.includes('@')) {
+          sendJson(res, 400, { error: 'INVALID_EMAIL', message: 'Valid email address is required.' });
+          return;
+        }
+        if (subject.length < 3 || message.length < 5) {
+          sendJson(res, 400, {
+            error: 'INVALID_MESSAGE',
+            message: 'Please provide both a subject and message (at least 5 characters).'
+          });
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        const ticketId = `tkt_${crypto.randomUUID().slice(0, 8)}`;
+        const ticketNumber = `SUP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const matchedUser = store.findUserByEmail(email);
+        const ticket = {
+          id: ticketId,
+          ticketNumber,
+          userId: matchedUser?.id || null,
+          customerName: name,
+          customerEmail: email,
+          bookingReference,
+          category,
+          priority: bookingReference ? 'high' : 'normal',
+          status: 'open',
+          subject,
+          description: message,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+
+        store.supportTickets.set(ticketId, ticket);
+        await store.syncSupportTicket(ticket);
+
+        const adminInbox = process.env.CONTACT_EMAIL || process.env.SUPER_ADMIN_EMAIL || config.email.smtp?.user;
+        let emailDelivery = { sent: false, provider: emailService.activeProvider };
+        if (adminInbox && adminInbox.includes('@')) {
+          emailDelivery = await emailService.sendSupportNotificationEmail({ to: adminInbox, ticket });
+        }
+
+        auditLogger.log({
+          action: 'PUBLIC_CONTACT_SUBMITTED',
+          entityType: 'support_ticket',
+          entityId: ticketId,
+          details: { ticketNumber, customerEmail: email, category, emailSent: emailDelivery.sent }
+        });
+
+        sendJson(res, 201, {
+          success: true,
+          ticketNumber,
+          ticket,
+          emailDelivery
+        });
+        return;
+      }
+
+      // 2c. Approved Direct Partner Hotels Catalogue
+      if (pathname === '/api/v1/hotels' && req.method === 'GET') {
+        const approved = Array.from(store.hotels.values()).filter(
+          h => h.inventorySource === 'direct_partner' && h.status === 'approved'
+        );
+        sendJson(res, 200, {
+          success: true,
+          count: approved.length,
+          hotels: approved
         });
         return;
       }
@@ -376,7 +473,7 @@ export function createApp(options = {}) {
           return;
         }
         const validatedParams = ApiSchemas.validateHotelSearch(query);
-        const searchResult = await ZeroSecretProxyService.searchHotels(validatedParams);
+        const searchResult = await ZeroSecretProxyService.searchHotels(validatedParams, store);
         sendJson(res, 200, searchResult);
         return;
       }
@@ -410,7 +507,7 @@ export function createApp(options = {}) {
         };
 
         store.bookings.set(bookingId, bookingRecord);
-        store.save();
+        await store.syncBooking(bookingRecord);
 
         auditLogger.log({
           action: 'BOOKING_CREATED',
@@ -453,7 +550,7 @@ export function createApp(options = {}) {
         record.paymentStatus = 'refunded';
         record.cancelledAt = new Date().toISOString();
         record.refundDetails = refund;
-        store.save();
+        await store.syncBooking(record);
 
         auditLogger.log({
           action: 'BOOKING_CANCELLED',
@@ -474,24 +571,21 @@ export function createApp(options = {}) {
       // 6. Payment Intent
       if (pathname === '/api/v1/payments/create-intent' && req.method === 'POST') {
         const validatedPayload = ApiSchemas.validatePaymentIntent(req.body);
-        const paymentIntentId = `pi_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        const clientSecret = `pi_secret_${Math.random().toString(36).substring(2, 16)}`;
+        const intentResult = await PaymentService.createPaymentIntent(validatedPayload);
 
         auditLogger.log({
           action: 'PAYMENT_INTENT_CREATED',
           entityType: 'payment',
-          entityId: paymentIntentId,
-          details: { bookingId: validatedPayload.bookingId, amount: validatedPayload.amount }
+          entityId: intentResult.paymentIntentId,
+          details: {
+            bookingId: validatedPayload.bookingId,
+            amount: validatedPayload.amount,
+            provider: intentResult.provider,
+            mode: intentResult.mode
+          }
         });
 
-        sendJson(res, 200, {
-          success: true,
-          paymentIntentId,
-          clientSecret,
-          amount: validatedPayload.amount,
-          currency: validatedPayload.currency,
-          paymentMethod: validatedPayload.paymentMethod
-        });
+        sendJson(res, 200, intentResult);
         return;
       }
 
@@ -526,7 +620,7 @@ export function createApp(options = {}) {
           createdAt: new Date().toISOString()
         };
         store.hotels.set(hotelId, hotelRecord);
-        store.save();
+        await store.syncHotel(hotelRecord);
 
         auditLogger.log({
           action: 'PARTNER_HOTEL_REGISTERED',

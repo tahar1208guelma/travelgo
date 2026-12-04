@@ -31,6 +31,59 @@ export const PublicPages: React.FC<{
   const [flightForm, setFlightForm] = useState({ origin: 'ALG', destination: 'DXB', departureDate: '2026-12-15' });
   const [flightResults, setFlightResults] = useState<any[] | null>(null);
   const [searchStatus, setSearchStatus] = useState<string | null>(null);
+  const [contactForm, setContactForm] = useState({
+    name: '',
+    email: '',
+    bookingReference: '',
+    subject: '',
+    message: ''
+  });
+  const [contactState, setContactState] = useState<{ sending: boolean; msg: string | null; ok: boolean }>({
+    sending: false,
+    msg: null,
+    ok: false
+  });
+
+  const submitContactMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!API_BASE) {
+      setContactState({
+        sending: false,
+        ok: false,
+        msg: 'Gateway API URL is not configured (VITE_API_BASE_URL). Please email support directly.'
+      });
+      return;
+    }
+    setContactState({ sending: true, ok: false, msg: null });
+    try {
+      const res = await fetch(`${API_BASE}/public/support`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...contactForm, category: 'contact' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setContactState({
+          sending: false,
+          ok: false,
+          msg: data.message || `Failed to send message (${res.status})`
+        });
+        return;
+      }
+      setContactForm({ name: '', email: '', bookingReference: '', subject: '', message: '' });
+      setContactState({
+        sending: false,
+        ok: true,
+        msg: `Message received successfully (Ticket: ${data.ticketNumber}). Our support team will reply by email.`
+      });
+    } catch {
+      setContactState({
+        sending: false,
+        ok: false,
+        msg: 'Unable to reach TRAVEL GO support gateway right now. Please retry shortly.'
+      });
+    }
+  };
 
   const runLiveFlightPreview = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,10 +386,18 @@ export const PublicPages: React.FC<{
   }
 
   if (route === '/contact') {
+    const fieldStyle: React.CSSProperties = {
+      width: '100%',
+      padding: '10px 12px',
+      borderRadius: 8,
+      border: '1px solid #cbd5e1',
+      fontSize: 14,
+      boxSizing: 'border-box'
+    };
     return (
       <section className="section">
-        <div className="container" style={{ maxWidth: 760 }}>
-          <h1 style={{ fontSize: 32, fontWeight: 800, marginBottom: 18 }}>{t.nav.contact}</h1>
+        <div className="container" style={{ maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <h1 style={{ fontSize: 32, fontWeight: 800, marginBottom: 4 }}>{t.nav.contact}</h1>
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Mail size={20} color="#0f4c81" />
@@ -345,9 +406,72 @@ export const PublicPages: React.FC<{
               </span>
             </div>
             <p style={{ fontSize: 13.5, color: '#475569' }}>
-              For account verification help, booking reference inquiries, or hotel partner verification, include your PNR or registered email address when contacting support.
+              For account verification help, booking reference inquiries, or hotel partner verification, submit your message below or include your PNR / registered email address.
             </p>
           </div>
+
+          <form onSubmit={submitContactMessage} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
+              {lang === 'ar' ? 'أرسل رسالة إلى فريق TRAVEL GO' : lang === 'fr' ? 'Envoyer un message à TRAVEL GO' : 'Send a Message to TRAVEL GO Support'}
+            </h2>
+            {contactState.msg && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  fontSize: 13.5,
+                  background: contactState.ok ? '#ecfdf5' : '#fef2f2',
+                  color: contactState.ok ? '#065f46' : '#991b1b',
+                  border: `1px solid ${contactState.ok ? '#a7f3d0' : '#fecaca'}`
+                }}
+              >
+                {contactState.msg}
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <input
+                required
+                placeholder={lang === 'ar' ? 'الاسم الكامل' : 'Full Name'}
+                style={fieldStyle}
+                value={contactForm.name}
+                onChange={e => setContactForm({ ...contactForm, name: e.target.value })}
+              />
+              <input
+                required
+                type="email"
+                placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email Address'}
+                style={fieldStyle}
+                value={contactForm.email}
+                onChange={e => setContactForm({ ...contactForm, email: e.target.value })}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <input
+                required
+                placeholder={lang === 'ar' ? 'الموضوع' : 'Subject'}
+                style={fieldStyle}
+                value={contactForm.subject}
+                onChange={e => setContactForm({ ...contactForm, subject: e.target.value })}
+              />
+              <input
+                placeholder={lang === 'ar' ? 'رقم الحجز (اختياري)' : 'Booking Reference (Optional)'}
+                style={fieldStyle}
+                value={contactForm.bookingReference}
+                onChange={e => setContactForm({ ...contactForm, bookingReference: e.target.value })}
+              />
+            </div>
+            <textarea
+              required
+              rows={4}
+              placeholder={lang === 'ar' ? 'اكتب رسالتك أو استفسارك هنا...' : 'Write your message or inquiry here...'}
+              style={{ ...fieldStyle, resize: 'vertical' }}
+              value={contactForm.message}
+              onChange={e => setContactForm({ ...contactForm, message: e.target.value })}
+            />
+            <button type="submit" className="btn btn-primary" disabled={contactState.sending} style={{ alignSelf: 'flex-start' }}>
+              {contactState.sending ? (lang === 'ar' ? 'جاري الإرسال...' : 'Sending...') : (lang === 'ar' ? 'إرسال الرسالة' : 'Send Message')}
+            </button>
+          </form>
         </div>
       </section>
     );

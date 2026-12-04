@@ -12,6 +12,9 @@ import { EmailService } from '../src/services/email_service.js';
 import { PostgresStoreAdapter } from '../src/services/postgres_store.js';
 import { runMigrations, splitMigrationSql } from '../src/scripts/run_migrations.js';
 import { AccountStatus, UserRole } from '../src/middleware/auth.js';
+import { config } from '../src/config/environment.js';
+import { PaymentService } from '../src/services/payment_service.js';
+import { ZeroSecretProxyService } from '../src/services/zero_secret_proxy.js';
 
 test('Email Delivery, Verification Links, Profile Sync & Admin User Management', async t => {
   process.env.NODE_ENV = 'test';
@@ -255,9 +258,109 @@ test('Email Delivery, Verification Links, Profile Sync & Admin User Management',
     };
     const silentLogger = { log: () => {} };
     const result = await runMigrations({ pool: mockPool, logger: silentLogger });
-    assert.equal(result.appliedCount, 9);
-    // File 7 (20261130000001) has ADD VALUE 'super_admin', so splitMigrationSql splits it into 2 batches => 10 total queries
-    assert.equal(queries.length, 10);
+    assert.equal(result.appliedCount, 10);
+    // File 7 (20261130000001) has ADD VALUE 'super_admin', so splitMigrationSql splits it into 2 batches => 11 total queries
+    assert.equal(queries.length, 11);
     assert.equal(splitMigrationSql('SELECT 1;').length, 1);
+  });
+
+  await t.test('Public Contact submission saves ticket, emails admin, and exposes approved hotels', async () => {
+    process.env.SUPER_ADMIN_EMAIL = 'owner@travelgo.test';
+    const beforeCount = sentResendPayloads.length;
+
+    const contactRes = await fetch(`${baseUrl}/api/v1/public/support`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Amina Visitor',
+        email: 'amina.visitor@example.com',
+        subject: 'Question about Algiers hotel',
+        message: 'Can I book 2 nights for July without card?'
+      })
+    });
+    assert.equal(contactRes.status, 201);
+    const contactBody = await contactRes.json();
+    assert.equal(contactBody.success, true);
+    assert.ok(contactBody.ticket.id);
+    assert.equal(sentResendPayloads.length, beforeCount + 1);
+
+    const adminLoginRes = await fetch(`${baseUrl}/api/v1/auth/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'mgr.admin@travelgo.test', password: 'AdminPass123!' })
+    });
+    const { accessToken: adminToken } = await adminLoginRes.json();
+
+    const listRes = await fetch(`${baseUrl}/api/v1/admin/support`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = await listRes.json();
+    assert.ok(listBody.tickets.some(tk => tk.id === contactBody.ticket.id));
+
+    const patchRes = await fetch(`${baseUrl}/api/v1/admin/support/${contactBody.ticket.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ status: 'resolved', resolutionNotes: 'Replied by email.' })
+    });
+    assert.equal(patchRes.status, 200);
+    const patchBody = await patchRes.json();
+    assert.equal(patchBody.ticket.status, 'resolved');
+
+    const hotelsRes = await fetch(`${baseUrl}/api/v1/hotels`);
+    assert.equal(hotelsRes.status, 200);
+    const hotelsBody = await hotelsRes.json();
+    assert.ok(hotelsBody.hotels.every(h => h.status === 'approved'));
+  });
+
+  await t.test('Production mode avoids fake seed users, fake flights, and fake payments', async () => {
+    const prevProd = config.isProduction;
+    const prevEnv = process.env.NODE_ENV;
+    const prevStripe = config.providers.stripe.secretKey;
+    try {
+      config.isProduction = true;
+      process.env.NODE_ENV = 'production';
+      config.providers.stripe.secretKey = '';
+
+      const prodStore = new TravelGoDataStore({ persistPath: null });
+      assert.equal(prodStore.findUserByEmail('traveler@travelgo.com'), null);
+      assert.equal(prodStore.hotels.size, 0);
+
+      const flightRes = await ZeroSecretProxyService.searchFlights({
+        origin: 'ALG',
+        destination: 'CDG',
+        departureDate: '2027-06-15',
+        adults: 1,
+        cabinClass: 'economy'
+      });
+      assert.equal(flightRes.offers.length, 0);
+      assert.equal(flightRes.providerStatus, 'not_configured');
+
+      await assert.rejects(
+        () => PaymentService.createPaymentIntent({ bookingId: 'bk_1', amount: 120, currency: 'USD' }),
+        err => err.code === 'PAYMENT_GATEWAY_NOT_CONFIGURED' && err.statusCode === 503
+      );
+
+      config.providers.stripe.secretKey = 'sk_test_unit_test_stripe_key_12345';
+      const stripeRes = await PaymentService.createPaymentIntent(
+        { bookingId: 'bk_1', amount: 120, currency: 'USD', paymentMethod: 'card' },
+        {
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ id: 'pi_stripe_real_1', client_secret: 'cs_real_1' })
+          })
+        }
+      );
+      assert.equal(stripeRes.provider, 'stripe');
+      assert.equal(stripeRes.paymentIntentId, 'pi_stripe_real_1');
+    } finally {
+      config.isProduction = prevProd;
+      process.env.NODE_ENV = prevEnv;
+      config.providers.stripe.secretKey = prevStripe;
+    }
   });
 });
