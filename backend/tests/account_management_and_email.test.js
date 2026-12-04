@@ -363,4 +363,127 @@ test('Email Delivery, Verification Links, Profile Sync & Admin User Management',
       config.providers.stripe.secretKey = prevStripe;
     }
   });
+
+  await t.test('PayPal Orders v2 creates order, captures via API/return URL, and refunds on cancel', async () => {
+    const prevClientId = process.env.PAYPAL_CLIENT_ID;
+    const prevSecret = process.env.PAYPAL_CLIENT_SECRET;
+    const prevMode = process.env.PAYPAL_MODE;
+    const origFetch = globalThis.fetch;
+
+    try {
+      process.env.PAYPAL_CLIENT_ID = 'paypal_client_test_id_12345';
+      process.env.PAYPAL_CLIENT_SECRET = 'paypal_secret_test_key_12345';
+      process.env.PAYPAL_MODE = 'sandbox';
+
+      const paypalCalls = [];
+      const mockPayPalFetch = async (url, init = {}) => {
+        const strUrl = String(url);
+        if (strUrl.startsWith(baseUrl)) {
+          return origFetch(url, init);
+        }
+        paypalCalls.push(strUrl);
+        if (strUrl.endsWith('/v1/oauth2/token')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ access_token: 'pp_tok_123' })
+          };
+        }
+        if (strUrl.endsWith('/v2/checkout/orders')) {
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({
+              id: 'ORDER_PP_999',
+              status: 'CREATED',
+              links: [{ rel: 'approve', href: 'https://www.sandbox.paypal.com/checkoutnow?token=ORDER_PP_999' }]
+            })
+          };
+        }
+        if (strUrl.includes('/v2/checkout/orders/ORDER_PP_999/capture')) {
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({
+              id: 'ORDER_PP_999',
+              status: 'COMPLETED',
+              payer: { email_address: 'buyer@example.com' },
+              purchase_units: [
+                {
+                  payments: {
+                    captures: [{ id: 'CAP_PP_777', status: 'COMPLETED', amount: { value: '166.00', currency_code: 'USD' } }]
+                  }
+                }
+              ]
+            })
+          };
+        }
+        if (strUrl.includes('/v2/payments/captures/CAP_PP_777/refund')) {
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({ id: 'REF_PP_555', status: 'COMPLETED' })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+
+      globalThis.fetch = mockPayPalFetch;
+
+      // 1. Create booking on gateway
+      const bkRes = await origFetch(`${baseUrl}/api/v1/bookings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookingType: 'hotel',
+          provider: 'Partner Direct',
+          itemId: 'ht_1',
+          itemName: 'Oran Sea Hotel',
+          startDate: '2027-07-01T14:00:00Z',
+          contactDetails: { name: 'Taher Client', email: 'buyer@example.com', phone: '+213555000111' },
+          basePriceUSD: 150,
+          taxesUSD: 15,
+          serviceFeeUSD: 1,
+          totalAmountUSD: 166
+        })
+      });
+      const bkBody = await bkRes.json();
+      assert.equal(bkRes.status, 201);
+      const bkId = bkBody.booking.id;
+
+      // 2. Create PayPal checkout order intent
+      const intentRes = await origFetch(`${baseUrl}/api/v1/payments/create-intent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: bkId, amount: 166, currency: 'USD', paymentMethod: 'paypal' })
+      });
+      const intentBody = await intentRes.json();
+      assert.equal(intentRes.status, 200);
+      assert.equal(intentBody.provider, 'paypal');
+      assert.equal(intentBody.orderId, 'ORDER_PP_999');
+      assert.ok(intentBody.approvalUrl.includes('ORDER_PP_999'));
+
+      // 3. Capture via PayPal return URL callback
+      const returnRes = await origFetch(`${baseUrl}/api/v1/payments/paypal/return?token=ORDER_PP_999&bookingId=${bkId}`);
+      assert.equal(returnRes.status, 200);
+      const html = await returnRes.text();
+      assert.ok(html.includes('PayPal Payment Confirmed'));
+      assert.equal(store.bookings.get(bkId).status, 'confirmed');
+      assert.equal(store.bookings.get(bkId).paymentStatus, 'paid');
+      assert.equal(store.bookings.get(bkId).paypalCaptureId, 'CAP_PP_777');
+
+      // 4. Cancel triggers PayPal refund
+      const cancelRes = await origFetch(`${baseUrl}/api/v1/bookings/${bkId}/cancel`, { method: 'POST' });
+      const cancelBody = await cancelRes.json();
+      assert.equal(cancelRes.status, 200);
+      assert.equal(cancelBody.gatewayRefund.refunded, true);
+      assert.equal(cancelBody.gatewayRefund.refundId, 'REF_PP_555');
+      assert.ok(paypalCalls.some(u => u.includes('/refund')));
+    } finally {
+      globalThis.fetch = origFetch;
+      process.env.PAYPAL_CLIENT_ID = prevClientId;
+      process.env.PAYPAL_CLIENT_SECRET = prevSecret;
+      process.env.PAYPAL_MODE = prevMode;
+    }
+  });
 });

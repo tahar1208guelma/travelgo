@@ -25,6 +25,7 @@ class BookingRepositoryImpl implements BookingRepository {
   final String _backendBaseUrl;
   final AuthHttpTransport _httpTransport;
   late final List<Booking> _bookings;
+  String? lastPaymentApprovalUrl;
 
   BookingRepositoryImpl([
     this._travelProvider,
@@ -84,6 +85,7 @@ class BookingRepositoryImpl implements BookingRepository {
     final now = DateTime.now();
     var bookingId = 'BK-${now.millisecondsSinceEpoch}';
     var syncedFromBackend = false;
+    lastPaymentApprovalUrl = null;
 
     final resolvedProvider = request.bookingType == BookingType.flight
         ? (request.itemSubtitle?.split('•').first.trim().isNotEmpty == true
@@ -131,6 +133,31 @@ class BookingRepositoryImpl implements BookingRepository {
       bookingId = serverBooking['id']?.toString() ?? bookingId;
       reference = serverBooking['bookingReference']?.toString() ?? reference;
       syncedFromBackend = true;
+
+      if (request.paymentMethod.toLowerCase() == 'paypal') {
+        final payRes = await _httpTransport(
+          'POST',
+          Uri.parse('$_cleanBaseUrl/payments/create-intent'),
+          {
+            'bookingId': bookingId,
+            'amount': request.totalAmountUSD,
+            'currency': 'USD',
+            'paymentMethod': 'paypal',
+          },
+          null,
+        );
+        if (payRes == null) {
+          throw NetworkException(message: 'Unable to reach PayPal checkout gateway.');
+        }
+        final payBody = jsonDecode(payRes.body) as Map<String, dynamic>;
+        if (payRes.statusCode < 200 || payRes.statusCode >= 300 || payBody['success'] != true) {
+          throw ServerException(
+            message: payBody['message']?.toString() ?? 'PayPal payment gateway is not ready yet.',
+            statusCode: payRes.statusCode,
+          );
+        }
+        lastPaymentApprovalUrl = payBody['approvalUrl']?.toString();
+      }
     }
 
     final passengers = request.passengers != null && request.passengers!.isNotEmpty

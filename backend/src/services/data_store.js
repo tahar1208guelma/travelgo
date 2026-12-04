@@ -413,6 +413,25 @@ export class TravelGoDataStore {
         enabled: true
       },
       {
+        id: 'paypal_payments',
+        name: 'PayPal Checkout Gateway',
+        category: 'Payments',
+        configured: Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET),
+        mode: process.env.PAYPAL_MODE || (config.isProduction ? 'live' : 'sandbox'),
+        status:
+          process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET
+            ? 'operational'
+            : 'degraded_missing_key',
+        lastSuccessfulRequest: iso(0),
+        avgResponseMs: 240,
+        rateLimitRemaining: '99%',
+        recentErrors:
+          process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET
+            ? []
+            : ['PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET not configured on gateway'],
+        enabled: true
+      },
+      {
         id: 'stripe_payments',
         name: 'Stripe Payment Gateway',
         category: 'Payments',

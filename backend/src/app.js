@@ -546,32 +546,47 @@ export function createApp(options = {}) {
           serviceFee: record.serviceFeeUSD
         });
 
+        let gatewayRefund = null;
+        if (record.paypalCaptureId && PaymentService.getConfiguredGateways().paypal) {
+          gatewayRefund = await PaymentService.refundPayPalCapture(record.paypalCaptureId, {
+            amount: refund.customerRefundAmount,
+            currency: record.currency || 'USD'
+          });
+        }
+
         record.status = 'cancelled';
         record.paymentStatus = 'refunded';
         record.cancelledAt = new Date().toISOString();
-        record.refundDetails = refund;
+        record.refundDetails = { ...refund, gatewayRefund };
         await store.syncBooking(record);
 
         auditLogger.log({
           action: 'BOOKING_CANCELLED',
           entityType: 'booking',
           entityId: id,
-          details: { refundDetails: refund }
+          details: { refundDetails: refund, gatewayRefund }
         });
 
         sendJson(res, 200, {
           success: true,
           message: 'Booking cancelled and refund processed',
           booking: record,
-          refundDetails: refund
+          refundDetails: refund,
+          gatewayRefund
         });
         return;
       }
 
-      // 6. Payment Intent
+      // 6. Payment Intent (PayPal / Stripe / CIB)
       if (pathname === '/api/v1/payments/create-intent' && req.method === 'POST') {
         const validatedPayload = ApiSchemas.validatePaymentIntent(req.body);
         const intentResult = await PaymentService.createPaymentIntent(validatedPayload);
+
+        if (intentResult.paymentIntentId && store.bookings.has(validatedPayload.bookingId)) {
+          const bk = store.bookings.get(validatedPayload.bookingId);
+          bk.paymentIntentId = intentResult.paymentIntentId;
+          await store.syncBooking(bk);
+        }
 
         auditLogger.log({
           action: 'PAYMENT_INTENT_CREATED',
@@ -586,6 +601,133 @@ export function createApp(options = {}) {
         });
 
         sendJson(res, 200, intentResult);
+        return;
+      }
+
+      // 6b. PayPal Order Capture (API JSON)
+      if (pathname === '/api/v1/payments/paypal/capture' && req.method === 'POST') {
+        const orderId = String(req.body.orderId || req.body.token || '').trim();
+        const bookingId = String(req.body.bookingId || '').trim();
+        const capture = await PaymentService.capturePayPalOrder(orderId);
+
+        let booking = bookingId ? store.bookings.get(bookingId) : null;
+        if (!booking) {
+          for (const b of store.bookings.values()) {
+            if (b.paymentIntentId === orderId) {
+              booking = b;
+              break;
+            }
+          }
+        }
+
+        if (capture.success && booking) {
+          booking.status = 'confirmed';
+          booking.paymentStatus = 'paid';
+          booking.paymentIntentId = capture.orderId;
+          booking.paypalCaptureId = capture.captureId;
+          booking.updatedAt = new Date().toISOString();
+          await store.syncBooking(booking);
+
+          store.payments.unshift({
+            id: capture.captureId || `pay_pp_${Date.now()}`,
+            bookingId: booking.id,
+            bookingReference: booking.bookingReference,
+            userId: booking.userId || null,
+            customerEmail: booking.contactDetails?.email || capture.payerEmail || 'unknown',
+            provider: 'PayPal',
+            amountUSD: capture.amount ?? booking.totalAmountUSD,
+            platformFeeUSD: booking.serviceFeeUSD ?? 1.0,
+            commissionUSD: booking.financialBreakdown?.platformCommission ?? 1.0,
+            status: 'succeeded',
+            createdAt: new Date().toISOString()
+          });
+        }
+
+        auditLogger.log({
+          action: 'PAYPAL_PAYMENT_CAPTURED',
+          entityType: 'payment',
+          entityId: capture.orderId,
+          details: { bookingId: booking?.id, captureId: capture.captureId, status: capture.status }
+        });
+
+        sendJson(res, 200, { success: capture.success, capture, booking });
+        return;
+      }
+
+      // 6c. PayPal Browser Return / Cancel Callbacks
+      if (pathname === '/api/v1/payments/paypal/return' && req.method === 'GET') {
+        try {
+          const orderId = String(query.token || query.orderId || '').trim();
+          const bookingId = String(query.bookingId || '').trim();
+          const capture = await PaymentService.capturePayPalOrder(orderId);
+
+          let booking = bookingId ? store.bookings.get(bookingId) : null;
+          if (!booking) {
+            for (const b of store.bookings.values()) {
+              if (b.paymentIntentId === orderId) {
+                booking = b;
+                break;
+              }
+            }
+          }
+
+          if (capture.success && booking) {
+            booking.status = 'confirmed';
+            booking.paymentStatus = 'paid';
+            booking.paymentIntentId = capture.orderId;
+            booking.paypalCaptureId = capture.captureId;
+            booking.updatedAt = new Date().toISOString();
+            await store.syncBooking(booking);
+
+            store.payments.unshift({
+              id: capture.captureId || `pay_pp_${Date.now()}`,
+              bookingId: booking.id,
+              bookingReference: booking.bookingReference,
+              userId: booking.userId || null,
+              customerEmail: booking.contactDetails?.email || capture.payerEmail || 'unknown',
+              provider: 'PayPal',
+              amountUSD: capture.amount ?? booking.totalAmountUSD,
+              platformFeeUSD: booking.serviceFeeUSD ?? 1.0,
+              commissionUSD: booking.financialBreakdown?.platformCommission ?? 1.0,
+              status: 'succeeded',
+              createdAt: new Date().toISOString()
+            });
+          }
+
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(
+            `<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:540px;margin:60px auto;text-align:center;">
+            <h1 style="color:#0f4c81;">TRAVEL GO</h1>
+            <h2 style="color:#0d9488;">PayPal Payment Confirmed</h2>
+            <p>Booking Reference: <strong>${booking?.bookingReference || orderId}</strong></p>
+            <p>Status: <strong>${capture.status}</strong> — You may now return to the TRAVEL GO app.</p>
+            </body></html>`
+          );
+        } catch (err) {
+          res.statusCode = err.statusCode || 400;
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(
+            `<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:540px;margin:60px auto;text-align:center;">
+            <h1 style="color:#0f4c81;">TRAVEL GO</h1>
+            <h2 style="color:#b91c1c;">PayPal Payment Error</h2>
+            <p>${err.message}</p>
+            </body></html>`
+          );
+        }
+        return;
+      }
+
+      if (pathname === '/api/v1/payments/paypal/cancel' && req.method === 'GET') {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(
+          `<!doctype html><html><body style="font-family:Arial,sans-serif;max-width:540px;margin:60px auto;text-align:center;">
+          <h1 style="color:#0f4c81;">TRAVEL GO</h1>
+          <h2 style="color:#b45309;">PayPal Payment Cancelled</h2>
+          <p>No funds were captured. You may return to TRAVEL GO and choose another payment method.</p>
+          </body></html>`
+        );
         return;
       }
 

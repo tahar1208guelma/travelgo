@@ -40,3 +40,9 @@ services:
         sync: false
       - key: SUPER_ADMIN_NAME
         value: TRAVELGO Super Admin
+      - key: PAYPAL_CLIENT_ID
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: PAYPAL_MODE
+        value: live
