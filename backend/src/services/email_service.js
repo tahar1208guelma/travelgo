@@ -197,4 +197,32 @@ export class EmailService {
     `;
     return this.sendEmail({ to, subject, html, text });
   }
+
+  async sendSupportNotificationEmail({ to, ticket }) {
+    const safeSubject = ticket?.subject || 'New Support Message';
+    const subject = `[TRAVEL GO Contact] ${ticket?.ticketNumber || ''}: ${safeSubject}`;
+    const text = [
+      `Ticket: ${ticket?.ticketNumber || 'N/A'}`,
+      `From: ${ticket?.customerName || 'Visitor'} <${ticket?.customerEmail || 'no-email'}>`,
+      `Category: ${ticket?.category || 'contact'}`,
+      ticket?.bookingReference ? `Booking Reference: ${ticket.bookingReference}` : '',
+      '',
+      ticket?.description || ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+        <h2 style="color:#0f4c81;margin-top:0;">New Customer Contact Message</h2>
+        <p><strong>Ticket:</strong> ${ticket?.ticketNumber || 'N/A'}</p>
+        <p><strong>From:</strong> ${ticket?.customerName || 'Visitor'} (${ticket?.customerEmail || 'N/A'})</p>
+        <p><strong>Category:</strong> ${ticket?.category || 'contact'}</p>
+        ${ticket?.bookingReference ? `<p><strong>Booking Ref:</strong> ${ticket.bookingReference}</p>` : ''}
+        <p><strong>Subject:</strong> ${safeSubject}</p>
+        <div style="background:#f8fafc;padding:14px;border-radius:8px;border:1px solid #e2e8f0;white-space:pre-wrap;">${ticket?.description || ''}</div>
+      </div>
+    `;
+    return this.sendEmail({ to, subject, html, text });
+  }
 }

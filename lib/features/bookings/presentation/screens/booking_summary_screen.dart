@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_spacing.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -88,7 +89,9 @@ class _BookingSummaryScreenState extends ConsumerState<BookingSummaryScreen> {
   final List<_AdditionalPassengerData> _additionalPassengers = [];
 
   // Payment inputs
-  String _paymentMethod = 'Credit / Debit Card';
+  static const bool _hasBackend =
+      String.fromEnvironment('API_BASE_URL', defaultValue: '') != '';
+  String _paymentMethod = _hasBackend ? 'paypal' : 'Credit / Debit Card';
   final _cardNumberController =
       TextEditingController(text: '4242 •••• •••• 4242');
   final _cardExpiryController = TextEditingController(text: '12/28');
@@ -104,6 +107,23 @@ class _BookingSummaryScreenState extends ConsumerState<BookingSummaryScreen> {
   void initState() {
     super.initState();
     _currentBasePriceUSD = widget.basePriceUSD;
+    final user = ref.read(authStateProvider).value;
+    if (user != null && !user.isGuest) {
+      _nameController.text = user.name;
+      _emailController.text = user.email;
+      _phoneController.text = user.phoneNumber ?? '';
+      _cardHolderController.text = user.name;
+    } else if (_hasBackend) {
+      _nameController.clear();
+      _emailController.clear();
+      _phoneController.clear();
+      _passportController.clear();
+      _nationalityController.clear();
+      _cardNumberController.clear();
+      _cardExpiryController.clear();
+      _cardCvvController.clear();
+      _cardHolderController.clear();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _runRevalidation();
     });
@@ -321,16 +341,25 @@ class _BookingSummaryScreenState extends ConsumerState<BookingSummaryScreen> {
           : null,
     );
 
-    // Simulate secure payment gateway execution delay
-    await Future.delayed(const Duration(milliseconds: 700));
+    // Simulate brief execution delay only in offline sandbox mode
+    if (!_hasBackend) {
+      await Future.delayed(const Duration(milliseconds: 700));
+    }
 
-    final booking = await ref
-        .read(bookingControllerProvider.notifier)
-        .processDirectBooking(request);
+    final controller = ref.read(bookingControllerProvider.notifier);
+    final booking = await controller.processDirectBooking(request);
 
     if (mounted) {
       setState(() => _isProcessing = false);
       if (booking != null) {
+        final approvalUrl = controller.lastPaymentApprovalUrl;
+        if (approvalUrl != null && approvalUrl.isNotEmpty) {
+          final payUri = Uri.tryParse(approvalUrl);
+          if (payUri != null) {
+            await launchUrl(payUri, mode: LaunchMode.externalApplication);
+          }
+        }
+        if (!mounted) return;
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
             builder: (_) => BookingConfirmationScreen(booking: booking),
@@ -339,7 +368,7 @@ class _BookingSummaryScreenState extends ConsumerState<BookingSummaryScreen> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(context.tr('error_occurred')),
+            content: Text(controller.lastErrorMessage ?? context.tr('error_occurred')),
             backgroundColor: AppColors.error,
           ),
         );
@@ -855,12 +884,34 @@ class _BookingSummaryScreenState extends ConsumerState<BookingSummaryScreen> {
               RadioListTile<String>(
                 title: const Row(
                   children: [
+                    Icon(Icons.account_balance_rounded,
+                        size: 20, color: Color(0xFF003087)),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'PayPal (Secure Online Checkout)',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                value: 'paypal',
+                groupValue: _paymentMethod,
+                activeColor: AppColors.primary,
+                onChanged: (v) => setState(() => _paymentMethod = v!),
+              ),
+              const Divider(height: 1),
+              RadioListTile<String>(
+                title: const Row(
+                  children: [
                     Icon(Icons.credit_card_rounded,
                         size: 20, color: AppColors.primary),
                     SizedBox(width: 10),
-                    Text(
-                      'Credit / Debit Card (Visa, Mastercard, Amex)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    Expanded(
+                      child: Text(
+                        'Credit / Debit Card (Visa, Mastercard, Amex)',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
                     ),
                   ],
                 ),
@@ -931,24 +982,28 @@ class _BookingSummaryScreenState extends ConsumerState<BookingSummaryScreen> {
                 activeColor: AppColors.primary,
                 onChanged: (v) => setState(() => _paymentMethod = v!),
               ),
-              const Divider(height: 1),
-              RadioListTile<String>(
-                title: const Row(
-                  children: [
-                    Icon(Icons.speed_rounded,
-                        size: 20, color: AppColors.success),
-                    SizedBox(width: 10),
-                    Text(
-                      'TRAVELGO Sandbox 1-Click Pay (Test Mode)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                  ],
+              if (!_hasBackend) ...[
+                const Divider(height: 1),
+                RadioListTile<String>(
+                  title: const Row(
+                    children: [
+                      Icon(Icons.speed_rounded,
+                          size: 20, color: AppColors.success),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'TRAVELGO Sandbox 1-Click Pay (Test Mode)',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                  value: 'Sandbox 1-Click Pay',
+                  groupValue: _paymentMethod,
+                  activeColor: AppColors.success,
+                  onChanged: (v) => setState(() => _paymentMethod = v!),
                 ),
-                value: 'Sandbox 1-Click Pay',
-                groupValue: _paymentMethod,
-                activeColor: AppColors.success,
-                onChanged: (v) => setState(() => _paymentMethod = v!),
-              ),
+              ],
             ],
           ),
         ),

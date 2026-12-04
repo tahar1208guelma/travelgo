@@ -33,6 +33,9 @@ class BookingController extends StateNotifier<AsyncValue<Booking?>> {
   final BookingListNotifier _listNotifier;
   final OfferRevalidationService _revalidationService;
 
+  String? lastErrorMessage;
+  String? lastPaymentApprovalUrl;
+
   BookingController(
     this._repository,
     this._notificationService,
@@ -74,8 +77,14 @@ class BookingController extends StateNotifier<AsyncValue<Booking?>> {
   /// Step 7 & 8: Payment Execution & Direct Booking Creation
   Future<Booking?> processDirectBooking(DirectBookingRequest request) async {
     state = const AsyncValue.loading();
+    lastErrorMessage = null;
+    lastPaymentApprovalUrl = null;
     try {
       final booking = await _repository.createDirectBooking(request);
+      final repo = _repository;
+      if (repo is BookingRepositoryImpl) {
+        lastPaymentApprovalUrl = repo.lastPaymentApprovalUrl;
+      }
       _listNotifier.addBooking(booking);
 
       _notificationService.addNotification(
@@ -88,6 +97,7 @@ class BookingController extends StateNotifier<AsyncValue<Booking?>> {
       state = AsyncValue.data(booking);
       return booking;
     } catch (e, st) {
+      lastErrorMessage = e.toString().replaceFirst(RegExp(r'^(ServerException|NetworkException|AuthException):\s*'), '');
       state = AsyncValue.error(e, st);
       return null;
     }
