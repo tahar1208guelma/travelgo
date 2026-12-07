@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -43,6 +43,27 @@ export const PublicPages: React.FC<{
     msg: null,
     ok: false
   });
+  const [latestRelease, setLatestRelease] = useState<{
+    tagName: string;
+    htmlUrl: string;
+    assets: { name: string; browser_download_url: string; size: number }[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (route !== '/download' || latestRelease) return;
+    fetch('https://api.github.com/repos/tahar1208guelma/travelgo/releases/latest')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data && data.tag_name) {
+          setLatestRelease({
+            tagName: data.tag_name,
+            htmlUrl: data.html_url || RELEASES_URL,
+            assets: Array.isArray(data.assets) ? data.assets : []
+          });
+        }
+      })
+      .catch(() => {});
+  }, [route, latestRelease]);
 
   const submitContactMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -337,11 +358,36 @@ export const PublicPages: React.FC<{
   }
 
   if (route === '/download') {
+    const findAsset = (matchers: string[]) =>
+      latestRelease?.assets.find(a =>
+        matchers.some(m => a.name.toLowerCase().includes(m.toLowerCase()))
+      );
+
     const platforms = [
-      { name: 'Android (APK & Play Bundle AAB)', version: 'v1.0.0+1', status: 'CI Build Verified', note: 'Available in official GitHub Releases / CI artifacts' },
-      { name: 'Windows Desktop (.exe x64)', version: 'v1.0.0+1', status: 'CI Build Verified', note: 'Available in official GitHub Releases / CI artifacts' },
-      { name: 'macOS Desktop (.app)', version: 'v1.0.0+1', status: 'CI Build Verified', note: 'Available in official GitHub Releases / CI artifacts' },
-      { name: 'iOS Runner Package', version: 'v1.0.0+1', status: 'CI Build Verified', note: 'Requires App Store / TestFlight distribution certificate' }
+      {
+        name: 'Android (APK & Play Bundle AAB)',
+        version: latestRelease?.tagName || 'v1.0.0+1',
+        matchers: ['.apk', 'android'],
+        note: 'Direct Android APK package connected to TRAVEL GO live backend gateway.'
+      },
+      {
+        name: 'Windows Desktop (.exe x64)',
+        version: latestRelease?.tagName || 'v1.0.0+1',
+        matchers: ['windows', '.exe'],
+        note: 'Extract ZIP and run travelgo.exe on Windows 10 / 11 (64-bit).'
+      },
+      {
+        name: 'macOS Desktop (.app)',
+        version: latestRelease?.tagName || 'v1.0.0+1',
+        matchers: ['macos', '.dmg'],
+        note: 'Universal/Apple Silicon desktop bundle archive for macOS.'
+      },
+      {
+        name: 'iOS Runner Package (.ipa)',
+        version: latestRelease?.tagName || 'v1.0.0+1',
+        matchers: ['.ipa', 'ios'],
+        note: 'Requires Apple Developer / TestFlight signing for consumer iOS devices.'
+      }
     ];
     return (
       <section className="section">
@@ -349,18 +395,31 @@ export const PublicPages: React.FC<{
           <h1 style={{ fontSize: 32, fontWeight: 800, marginBottom: 8 }}>{t.downloadTitle}</h1>
           <p style={{ color: '#475569', marginBottom: 24 }}>{t.downloadSub}</p>
           <div className="grid-2">
-            {platforms.map((p, i) => (
-              <div key={i} className="card">
-                <h3 style={{ fontSize: 18, fontWeight: 700 }}>{p.name}</h3>
-                <p style={{ fontSize: 13, color: '#0d9488', fontWeight: 700, margin: '6px 0' }}>
-                  {p.version} • {p.status}
-                </p>
-                <p style={{ fontSize: 13.5, color: '#475569', marginBottom: 14 }}>{p.note}</p>
-                <a className="btn btn-primary" href={RELEASES_URL} target="_blank" rel="noreferrer">
-                  <ExternalLink size={15} /> Open Official GitHub Releases
-                </a>
-              </div>
-            ))}
+            {platforms.map((p, i) => {
+              const asset = findAsset(p.matchers);
+              const sizeMb = asset?.size ? `${(asset.size / (1024 * 1024)).toFixed(1)} MB` : null;
+              const downloadHref = asset?.browser_download_url || latestRelease?.htmlUrl || RELEASES_URL;
+              return (
+                <div key={i} className="card">
+                  <h3 style={{ fontSize: 18, fontWeight: 700 }}>{p.name}</h3>
+                  <p style={{ fontSize: 13, color: asset ? '#0d9488' : '#b45309', fontWeight: 700, margin: '6px 0' }}>
+                    {p.version} • {asset ? `Ready for Direct Download (${sizeMb})` : 'Check GitHub Releases'}
+                  </p>
+                  <p style={{ fontSize: 13.5, color: '#475569', marginBottom: 14 }}>{p.note}</p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    <a className="btn btn-primary" href={downloadHref} target="_blank" rel="noreferrer">
+                      {asset ? <Download size={15} /> : <ExternalLink size={15} />}
+                      {asset ? ` Download (${asset.name})` : ' Open GitHub Releases'}
+                    </a>
+                    {asset && (
+                      <a className="btn btn-outline" href={latestRelease?.htmlUrl || RELEASES_URL} target="_blank" rel="noreferrer">
+                        All Releases
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
