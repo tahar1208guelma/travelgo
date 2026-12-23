@@ -22,7 +22,7 @@ class AppValidators {
     if (value == null || value.trim().isEmpty) {
       return requiredMsg ?? 'Email is required';
     }
-    final emailRegex = RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,6}$');
+    final emailRegex = RegExp(r'^[\w-.]+@([\w-]+\.)+[\w-]{2,63}$');
     if (!emailRegex.hasMatch(value.trim())) {
       return invalidMsg ?? 'Enter a valid email address';
     }
