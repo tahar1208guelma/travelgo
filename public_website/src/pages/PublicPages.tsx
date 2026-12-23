@@ -358,35 +358,45 @@ export const PublicPages: React.FC<{
   }
 
   if (route === '/download') {
-    const findAsset = (matchers: string[]) =>
-      latestRelease?.assets.find(a =>
-        matchers.some(m => a.name.toLowerCase().includes(m.toLowerCase()))
-      );
+    const findAsset = (assetName: string) =>
+      latestRelease?.assets.find(a => a.name.toLowerCase() === assetName.toLowerCase());
 
     const platforms = [
       {
-        name: 'Android (APK & Play Bundle AAB)',
-        version: latestRelease?.tagName || 'v1.0.0+1',
-        matchers: ['.apk', 'android'],
-        note: 'Direct Android APK package connected to TRAVEL GO live backend gateway.'
+        name: 'Android phone & tablet (APK)',
+        version: latestRelease?.tagName || 'Latest release',
+        assetName: 'TRAVELGO-Android.apk',
+        note: 'Install this APK directly on Android. You may need to allow installs from your browser.'
       },
       {
-        name: 'Windows Desktop (.exe x64)',
-        version: latestRelease?.tagName || 'v1.0.0+1',
-        matchers: ['windows', '.exe'],
-        note: 'Extract ZIP and run travelgo.exe on Windows 10 / 11 (64-bit).'
+        name: 'Android / Google Play (AAB)',
+        version: latestRelease?.tagName || 'Latest release',
+        assetName: 'TRAVELGO-Android.aab',
+        note: 'App Bundle for publishing or updating the app through Google Play.'
       },
       {
-        name: 'macOS Desktop (.app)',
-        version: latestRelease?.tagName || 'v1.0.0+1',
-        matchers: ['macos', '.dmg'],
-        note: 'Universal/Apple Silicon desktop bundle archive for macOS.'
+        name: 'Windows Desktop (64-bit)',
+        version: latestRelease?.tagName || 'Latest release',
+        assetName: 'TRAVELGO-Windows-x64.zip',
+        note: 'Download and extract the ZIP, then run travelgo.exe on Windows 10 / 11.'
       },
       {
-        name: 'iOS Runner Package (.ipa)',
-        version: latestRelease?.tagName || 'v1.0.0+1',
-        matchers: ['.ipa', 'ios'],
-        note: 'Requires Apple Developer / TestFlight signing for consumer iOS devices.'
+        name: 'macOS Desktop',
+        version: latestRelease?.tagName || 'Latest release',
+        assetName: 'TRAVELGO-macOS-Desktop.zip',
+        note: 'Download and extract the macOS app bundle.'
+      },
+      {
+        name: 'Web Application',
+        version: latestRelease?.tagName || 'Latest release',
+        assetName: 'TRAVELGO-Web-Bundle.zip',
+        note: 'Static web build for self-hosting.'
+      },
+      {
+        name: 'iPhone & iPad (unsigned IPA)',
+        version: latestRelease?.tagName || 'Latest release',
+        assetName: 'TRAVELGO-iOS-Unsigned.ipa',
+        note: 'This build is unsigned and cannot be installed directly. An Apple Developer signing profile or TestFlight release is required.'
       }
     ];
     return (
@@ -395,19 +405,25 @@ export const PublicPages: React.FC<{
           <h1 style={{ fontSize: 32, fontWeight: 800, marginBottom: 8 }}>{t.downloadTitle}</h1>
           <p style={{ color: '#475569', marginBottom: 24 }}>{t.downloadSub}</p>
           <div className="grid-2">
-            {platforms.map((p, i) => {
-              const asset = findAsset(p.matchers);
+            {platforms.map(p => {
+              const asset = findAsset(p.assetName);
               const sizeMb = asset?.size ? `${(asset.size / (1024 * 1024)).toFixed(1)} MB` : null;
               const downloadHref = asset?.browser_download_url || latestRelease?.htmlUrl || RELEASES_URL;
               return (
-                <div key={i} className="card">
+                <div key={p.assetName} className="card">
                   <h3 style={{ fontSize: 18, fontWeight: 700 }}>{p.name}</h3>
                   <p style={{ fontSize: 13, color: asset ? '#0d9488' : '#b45309', fontWeight: 700, margin: '6px 0' }}>
                     {p.version} • {asset ? `Ready for Direct Download (${sizeMb})` : 'Check GitHub Releases'}
                   </p>
                   <p style={{ fontSize: 13.5, color: '#475569', marginBottom: 14 }}>{p.note}</p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                    <a className="btn btn-primary" href={downloadHref} target="_blank" rel="noreferrer">
+                    <a
+                      className="btn btn-primary"
+                      href={downloadHref}
+                      target={asset ? undefined : '_blank'}
+                      rel={asset ? undefined : 'noreferrer'}
+                      aria-label={asset ? `Download ${p.name}` : `Open GitHub Releases for ${p.name}`}
+                    >
                       {asset ? <Download size={15} /> : <ExternalLink size={15} />}
                       {asset ? ` Download (${asset.name})` : ' Open GitHub Releases'}
                     </a>
