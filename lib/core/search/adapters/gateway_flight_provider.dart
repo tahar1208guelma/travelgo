@@ -110,7 +110,7 @@ class GatewayFlightProvider implements FlightSearchProvider {
   @override
   Future<RevalidationResult> revalidateFlight(String flightId, double expectedPriceUSD) async {
     return RevalidationResult(
-      status: RevalidationStatus.unavailable,
+      status: RevalidationStatus.providerUnavailable,
       itemId: flightId,
       currentPriceUSD: expectedPriceUSD,
       previousPriceUSD: expectedPriceUSD,
