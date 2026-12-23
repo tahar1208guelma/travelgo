@@ -5,6 +5,7 @@
  */
 
 import { config } from '../config/environment.js';
+import { liveFlightProviderService } from './live_flight_provider.js';
 
 function isConfiguredSecret(val) {
   return Boolean(val && typeof val === 'string' && !val.includes('your_') && !val.includes('mock'));
@@ -19,19 +20,37 @@ export class ZeroSecretProxyService {
   static async searchFlights(validatedParams) {
     const { origin, destination, departureDate, returnDate, adults, cabinClass } = validatedParams;
     const isTestEnv = process.env.NODE_ENV === 'test';
-    const hasFlightProvider =
+    const hasLiveProvider =
       (isConfiguredSecret(config.providers.amadeus.clientId) && isConfiguredSecret(config.providers.amadeus.clientSecret)) ||
-      isConfiguredSecret(config.providers.duffel.accessToken) ||
-      isConfiguredSecret(process.env.TRAVELPAYOUTS_API_TOKEN);
+      isConfiguredSecret(config.providers.duffel.accessToken);
 
-    if (config.isProduction && !isTestEnv && !hasFlightProvider) {
+    if (hasLiveProvider) {
+      const live = await liveFlightProviderService.searchFlights(validatedParams);
+      return {
+        success: true,
+        query: validatedParams,
+        totalResults: live.offers.length,
+        offers: live.offers,
+        providerStatus: live.providerStatus,
+        providerResults: live.providerResults,
+        message: live.providerStatus === 'unavailable'
+          ? 'Configured flight providers are currently unavailable.'
+          : undefined,
+        gatewaySecurity: {
+          zeroClientSecretsVerified: true,
+          credentialsInjectedServerSide: true
+        }
+      };
+    }
+
+    if (config.isProduction && !isTestEnv) {
       return {
         success: true,
         query: { origin, destination, departureDate, returnDate, adults, cabinClass },
         totalResults: 0,
         offers: [],
         providerStatus: 'not_configured',
-        message: 'Live flight GDS API credentials (Amadeus / Duffel / Travelpayouts) are not configured on backend yet.',
+        message: 'Live flight provider credentials (Amadeus or Duffel) are not configured on the backend.',
         gatewaySecurity: {
           zeroClientSecretsVerified: true,
           credentialsInjectedServerSide: true
@@ -81,6 +100,8 @@ export class ZeroSecretProxyService {
       query: { origin, destination, departureDate, returnDate, adults, cabinClass },
       totalResults: results.length,
       offers: results,
+      providerStatus: 'demo',
+      dataMode: 'demo',
       gatewaySecurity: {
         zeroClientSecretsVerified: true,
         credentialsInjectedServerSide: true
