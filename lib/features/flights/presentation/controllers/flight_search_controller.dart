@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/search/adapters/gateway_flight_provider.dart';
 import '../../../../core/search/adapters/amadeus_flight_provider.dart';
 import '../../../../core/search/adapters/duffel_flight_provider.dart';
 import '../../../../core/search/adapters/sandbox_travel_provider.dart';
@@ -141,10 +143,13 @@ final travelProviderRef = Provider<TravelProvider>((ref) {
 final flightSearchAggregatorProvider = Provider<FlightSearchAggregator>((ref) {
   return FlightSearchAggregator(
     providers: [
-      AmadeusFlightProvider(),
-      DuffelFlightProvider(),
-      TravelpayoutsAffiliateProvider(),
-      SandboxTravelProvider(),
+      GatewayFlightProvider(),
+      if (!kReleaseMode) ...[
+        AmadeusFlightProvider(),
+        DuffelFlightProvider(),
+        TravelpayoutsAffiliateProvider(),
+        SandboxTravelProvider(),
+      ],
     ],
   );
 });
