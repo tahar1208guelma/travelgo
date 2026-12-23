@@ -5,6 +5,7 @@ void main() {
   group('AppValidators Tests', () {
     test('validateEmail returns null on valid email and error on invalid', () {
       expect(AppValidators.validateEmail('test@example.com'), isNull);
+      expect(AppValidators.validateEmail('traveler@longdomain.technology'), isNull);
       expect(AppValidators.validateEmail('invalid-email'), isNotNull);
       expect(AppValidators.validateEmail(''), isNotNull);
     });
