@@ -28,7 +28,7 @@ export class AuthError extends Error {
   }
 }
 
-const EMAIL_REGEX = /^[\w-.]+@([\w-]+\.)+[\w-]{2,6}$/;
+const EMAIL_REGEX = /^[\w-.]+@([\w-]+\.)+[\w-]{2,63}$/;
 const RESEND_COOLDOWN_MS = 30 * 1000;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 
