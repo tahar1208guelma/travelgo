@@ -16,6 +16,11 @@ class CustomTextField extends StatelessWidget {
   final bool readOnly;
   final int maxLines;
   final FocusNode? focusNode;
+  final Iterable<String>? autofillHints;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onFieldSubmitted;
+  final bool autocorrect;
+  final bool enableSuggestions;
 
   const CustomTextField({
     super.key,
@@ -32,6 +37,11 @@ class CustomTextField extends StatelessWidget {
     this.readOnly = false,
     this.maxLines = 1,
     this.focusNode,
+    this.autofillHints,
+    this.textInputAction,
+    this.onFieldSubmitted,
+    this.autocorrect = true,
+    this.enableSuggestions = true,
   });
 
   @override
@@ -62,6 +72,11 @@ class CustomTextField extends StatelessWidget {
           readOnly: readOnly,
           maxLines: maxLines,
           focusNode: focusNode,
+          autofillHints: autofillHints,
+          textInputAction: textInputAction,
+          onFieldSubmitted: onFieldSubmitted,
+          autocorrect: autocorrect,
+          enableSuggestions: enableSuggestions,
           style: TextStyle(
             color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
             fontSize: 15,

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/search/adapters/partner_direct_hotel_provider.dart';
 import '../../../../core/search/adapters/sandbox_travel_provider.dart';
 import '../../../../core/search/adapters/travelpayouts_hotel_provider.dart';
+import '../../../../core/search/services/hotel_result_merger.dart';
 import '../../../../core/search/services/hotel_search_aggregator.dart';
 import '../../../flights/presentation/controllers/flight_search_controller.dart';
 import '../../../hotel_partner/data/repositories/hotel_partner_repository.dart';
@@ -179,7 +180,7 @@ class HotelSearchController extends StateNotifier<HotelSearchResultState> {
             p.nameAr.toLowerCase().contains(query);
       }).toList();
 
-      final combined = [...matchingPartners, ...results];
+      final combined = mergeHotelResultsById(matchingPartners, results);
       state = state.copyWith(rawHotels: combined, isLoading: false);
     } catch (e) {
       state = state.copyWith(isLoading: false, errorMessage: e.toString());

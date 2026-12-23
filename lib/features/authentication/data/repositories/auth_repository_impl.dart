@@ -421,7 +421,19 @@ class AuthRepositoryImpl implements AuthRepository {
     if (_hasBackend) {
       final res = await _callBackend('POST', '/auth/resend-verification', body: {'email': cleanEmail});
       if (res != null) {
-        if (res.statusCode == 200) return;
+        if (res.statusCode == 200) {
+          final data = _parseBody(res.body);
+          final delivery = data['emailDelivery'];
+          if (delivery is Map && delivery['sent'] == false) {
+            throw AuthException(
+              message: 'The verification email could not be sent. Please try again later.',
+              code: 'VERIFICATION_EMAIL_UNAVAILABLE',
+              email: cleanEmail,
+              statusCode: 503,
+            );
+          }
+          return;
+        }
         _throwFromBackendResponse(res);
       }
       throw NetworkException(message: 'Unable to reach verification server.');

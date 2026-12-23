@@ -394,6 +394,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   hintText: 'name@example.com',
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.username, AutofillHints.email],
+                  textInputAction: TextInputAction.next,
+                  onFieldSubmitted: (_) => FocusScope.of(context).nextFocus(),
                   prefixIcon: const Icon(Icons.email_outlined, size: 20),
                   validator: (value) => AppValidators.validateEmail(
                     value,
@@ -409,6 +412,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   hintText: '••••••••',
                   controller: _passwordController,
                   obscureText: _obscurePassword,
+                  autofillHints: const [AutofillHints.password],
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _handleLogin(),
+                  autocorrect: false,
+                  enableSuggestions: false,
                   prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
                   suffixIcon: IconButton(
                     icon: Icon(

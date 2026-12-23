@@ -28,7 +28,7 @@ export class AuthError extends Error {
   }
 }
 
-const EMAIL_REGEX = /^[\w-.]+@([\w-]+\.)+[\w-]{2,6}$/;
+const EMAIL_REGEX = /^[\w-.]+@([\w-]+\.)+[\w-]{2,63}$/;
 const RESEND_COOLDOWN_MS = 30 * 1000;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 
@@ -121,6 +121,26 @@ export class AuthService {
       lastLoginAt: null
     };
 
+    // Deliver verification before persisting an account that cannot yet be activated.
+    // In production, an unavailable mail provider must not leave the customer with a
+    // registered but unusable account and no way to receive its verification code.
+    let emailDelivery = { sent: true, provider: this.emailService.activeProvider };
+    if (requireVerification) {
+      emailDelivery = await this.emailService.sendVerificationEmail({
+        to: cleanEmail,
+        name: userRecord.name,
+        code,
+        verificationToken
+      });
+      if (!emailDelivery.sent && process.env.NODE_ENV !== 'test') {
+        throw new AuthError(
+          503,
+          'VERIFICATION_EMAIL_UNAVAILABLE',
+          'We could not send a verification email right now. Please try again later.'
+        );
+      }
+    }
+
     this.store.users.set(id, userRecord);
     await this.store.syncUser(userRecord);
 
@@ -129,18 +149,8 @@ export class AuthService {
       userId: id,
       entityType: 'auth',
       entityId: id,
-      details: { email: cleanEmail, role: safeRole }
+      details: { email: cleanEmail, role: safeRole, verificationEmailSent: emailDelivery.sent }
     });
-
-    let emailDelivery = { sent: false, provider: this.emailService.activeProvider };
-    if (requireVerification) {
-      emailDelivery = await this.emailService.sendVerificationEmail({
-        to: cleanEmail,
-        name: userRecord.name,
-        code,
-        verificationToken
-      });
-    }
 
     const response = {
       success: true,
@@ -269,21 +279,26 @@ export class AuthService {
     const code = String(crypto.randomInt(100000, 999999));
     const verificationToken = `ver_${crypto.randomBytes(24).toString('hex')}`;
     const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS);
-
-    user.verificationCode = code;
-    user.verificationToken = verificationToken;
-    user.verificationExpiresAt = expiresAt.toISOString();
-    user.updatedAt = new Date().toISOString();
-
-    this.resendTracker.set(cleanEmail, Date.now());
-    await this.store.syncUser(user);
-
     const emailDelivery = await this.emailService.sendVerificationEmail({
       to: cleanEmail,
       name: user.name,
       code,
       verificationToken
     });
+    if (!emailDelivery.sent && process.env.NODE_ENV !== 'test') {
+      throw new AuthError(
+        503,
+        'VERIFICATION_EMAIL_UNAVAILABLE',
+        'We could not send a verification email right now. Please try again later.'
+      );
+    }
+
+    user.verificationCode = code;
+    user.verificationToken = verificationToken;
+    user.verificationExpiresAt = expiresAt.toISOString();
+    user.updatedAt = new Date().toISOString();
+    this.resendTracker.set(cleanEmail, Date.now());
+    await this.store.syncUser(user);
 
     auditLogger.log({
       action: 'VERIFICATION_EMAIL_RESENT',
