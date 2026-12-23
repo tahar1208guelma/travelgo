@@ -27,7 +27,9 @@ async function main() {
   const email = AuthService.validateEmail(emailRaw);
   AuthService.validatePasswordStrength(password);
 
-  const useDatabase = PostgresStoreAdapter.isRealConnectionString(config.databaseUrl);
+  const useDatabase = Boolean(
+    process.env.DATABASE_URL && PostgresStoreAdapter.isRealConnectionString(process.env.DATABASE_URL)
+  );
   if (config.isProduction && !useDatabase) {
     throw new Error('Production bootstrap requires a real DATABASE_URL; refusing to write an admin to local JSON storage.');
   }
@@ -36,7 +38,7 @@ async function main() {
     process.env.STORE_FILE_PATH || path.resolve(process.cwd(), 'data', 'travelgo_store.json');
   const store = new TravelGoDataStore({ persistPath: useDatabase ? null : storePath });
   const adapter = useDatabase
-    ? new PostgresStoreAdapter({ connectionString: config.databaseUrl })
+    ? new PostgresStoreAdapter({ connectionString: process.env.DATABASE_URL })
     : null;
 
   if (adapter) {
