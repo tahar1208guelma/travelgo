@@ -285,7 +285,7 @@ export class AuthService {
       code,
       verificationToken
     });
-    if (!emailDelivery.sent && process.env.NODE_ENV === 'production') {
+    if (!emailDelivery.sent && process.env.NODE_ENV !== 'test') {
       throw new AuthError(
         503,
         'VERIFICATION_EMAIL_UNAVAILABLE',
