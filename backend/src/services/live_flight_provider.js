@@ -60,13 +60,13 @@ export class LiveFlightProviderService {
   async searchFlights(params) {
     const tasks = [];
     if (configured(this.providers.amadeus?.clientId) && configured(this.providers.amadeus?.clientSecret)) {
-      tasks.push(this._searchAmadeus(params));
+      tasks.push({ providerName: 'Amadeus', promise: this._searchAmadeus(params) });
     }
     if (configured(this.providers.duffel?.accessToken)) {
-      tasks.push(this._searchDuffel(params));
+      tasks.push({ providerName: 'Duffel', promise: this._searchDuffel(params) });
     }
 
-    const settled = await Promise.allSettled(tasks);
+    const settled = await Promise.allSettled(tasks.map(task => task.promise));
     const offers = [];
     const providerResults = settled.map((result, index) => {
       const provider = tasks[index].providerName;
